@@ -166,7 +166,11 @@ while (pending.size) {
   if (!pending.size) break
   const windows = await Promise.all([...pending].map(async k => [k, await window(awaited.get(k))]))
   const now = Date.now()
-  const overdue = windows.filter(([, w]) => w && w.until <= now)
+  // Only a version this round checked and found unserved can be overdue. An
+  // exact dependency is discovered by the round that serves its parent, so it
+  // is pending unchecked; judged then, an old long-served one read as overdue
+  // and failed the run (bomberman 46741675349).
+  const overdue = windows.filter(([k, w]) => round.includes(k) && w && w.until <= now)
   if (overdue.length) {
     for (const [k, w] of overdue) console.log(`::error::npmjs still does not serve ${k} (listed and its tarball): ${w.why}. Did its publish-npmjs run fail?`)
     process.exit(1)

@@ -156,6 +156,12 @@ GH_TIME=$now DISPATCH_STATUS=403 WANT_DISPATCH="${HANDOFF}5.13.44\"]" \
 case_ 'a refused hand-off fails'                       1 ''           "$ALIAS" 5.13.44 99 0  1
 GH_TIME=$now \
 case_ 'a slow mirror inside its window still lands'    0 "$A@5.13.45" "$ALIAS" 5.13.45 2  2  30
+# An exact child is discovered by the round that serves its parent, so it is
+# pending before anything checked it: judged then, an old, long-served child
+# read as overdue and failed every such run (bomberman 46741675349).
+GH_TIME=$long_ago NPMJS_TIME=$long_ago \
+case_ 'an old exact dependency is checked, not judged' 0 "$A@5.13.46" "$ALIAS" 5.13.46 0  0  30 \
+  '{"@wolffm/worker-utils":"npm:@hadoku/worker-utils@5.13.46"}'
 
 if [ "$fails" -gt 0 ]; then
   echo "::error::$fails update-wolffm mirror case(s) failed"
