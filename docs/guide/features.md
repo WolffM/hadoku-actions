@@ -336,15 +336,28 @@ otherwise 404 on a tarball, or resolve a dependency before its own
 dependency (issue #6). npmjs also lists a version 4-5 minutes before its
 tarball serves, so the wait is on the tarball itself, and on every
 `@hadoku/*` version a target pins exactly (issue #7). Because the targets are
-pinned, a retry never chases a release published mid-run. A release
+pinned, a retry never chases a release published mid-run. The npmjs lag itself
+outgrew any budget a 10-minute job can hold (issue #13): it listed a version
+up to 902 s after GitHub Packages had it, then served the tarball up to 362 s
+after that. So each pending version gets its own window, counted from the
+registries' timestamps: 1200 s from its GitHub Packages publish to be listed,
+600 s from its npmjs listing to serve. A version past its window fails the
+run, even before the budget is spent. One still inside it when the job's own
+budget runs out goes to a fresh run instead: the job dispatches
+`wolffm_published` to its own repo, skips everything after the wait, and sets
+the `deferred` output. The windows are absolute times, so that chain of runs
+ends on its own. A release
 published *while* this job is running is
 forgiven rather than flagged as drift, as long as nothing older was missed
 (issue #1). A re-run of a promote that already landed is recognised and
 ends cleanly rather than conflicting with its own prior commit (issue #3).
 
 **Limits**: the wait and the install's retries share `wait-budget-s` (390 s
-by default), and the rest of a run takes about two minutes plus `verify`, so
-the caller's `timeout-minutes` must be at least 10. The caller must check out
+by default) in one job, and the rest of a run takes about two minutes plus
+`verify`, so the caller's `timeout-minutes` must be at least 10. The hand-off
+relies on the caller listening for `wolffm_published`. With the fleet's
+`cancel-in-progress` concurrency, the new run may cancel the one that sent
+it: that is the hand-off, not a failure. The caller must check out
 with the default `GITHUB_TOKEN` (no `token:` override) and grant `contents:
 write` — that token can push the bot
 branch but, deliberately, not the protected default branch directly.

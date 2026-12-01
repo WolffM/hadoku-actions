@@ -60,9 +60,11 @@ inputs:
   wait-budget-s:
     description: >-
       Seconds, from the start of resolving, that waiting for npmjs to serve the
-      targets and retrying the install may take together. The rest of the run
-      takes about two minutes plus `verify`, so the caller's timeout-minutes
-      must be at least this plus that; 390 fits the fleet's `timeout-minutes: 10`.
+      targets and retrying the install may take together IN THIS JOB. The rest
+      of the run takes about two minutes plus `verify`, so the caller's
+      timeout-minutes must be at least this plus that; 390 fits the fleet's
+      `timeout-minutes: 10`. A wait npmjs is still inside its measured window
+      for when this runs out is handed to a fresh run, not failed.
     required: false
     default: '390'
 
@@ -70,6 +72,12 @@ outputs:
   changed:
     description: "'true' when an update was committed and promoted."
     value: ${{ steps.commit.outputs.changed }}
+  deferred:
+    description: >-
+      'true' when npmjs was still within its window for a target as this job's
+      budget ran out, so a `wolffm_published` dispatch to this repo handed the
+      update to a fresh run and nothing else ran here.
+    value: ${{ steps.mirror.outputs.deferred }}
 
 runs:
   using: composite
@@ -90,6 +98,17 @@ runs:
     # new one and 404s on its tarball. So resolve each target once, from GitHub
     # Packages, and wait within the budget until npmjs serves every one of them
     # (and the @hadoku/* versions they pin) before installing anything.
+    #
+    # npmjs's own lag outgrew any budget a 10-minute job can hold (#13), so each
+    # pending version gets a window from the registries' timestamps, sized from
+    # what was measured 2026-11-17 to 12-01: npmjs listed a version at most
+    # 902 s after GitHub Packages had it (p99 607 s, 1585 versions), and served
+    # its tarball at most 362 s after listing it (86 waits in 353 runs; 240 s
+    # live on 12-01). Past its window a version fails the run. Inside it when
+    # the budget runs out, the job dispatches `wolffm_published` to its own
+    # repo (GITHUB_TOKEN may: the caller grants contents: write) and stops; the
+    # caller's `cancel-in-progress` concurrency may cancel this run as the new
+    # one queues, which is the hand-off, not a failure.
     - id: mirror
       name: Resolve @wolffm/* targets and wait for npmjs to serve them
       shell: bash
@@ -99,10 +118,15 @@ runs:
         RECURSIVE: ${{ inputs.recursive }}
         WAIT_BUDGET_S: ${{ inputs.wait-budget-s }}
         POLL_S: '15'
+        NPMJS_LIST_S: '1200'
+        NPMJS_SERVE_S: '600'
+        DISPATCH_EVENT: wolffm_published
+        GITHUB_TOKEN: ${{ github.token }}
       run: node "$GITHUB_ACTION_PATH/resolve-targets.mjs"
 
     - id: update
       name: Update @wolffm/* to the resolved targets (majors included)
+      if: steps.mirror.outputs.deferred != 'true'
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
@@ -154,6 +178,7 @@ runs:
     # every workspace, so it runs for all. Only names that are packages of THIS
     # repo are touched.
     - name: Restore workspace:* for in-repo packages
+      if: steps.mirror.outputs.deferred != 'true'
       shell: bash
       env:
         NODE_AUTH_TOKEN: ${{ steps.pnpm.outputs.npm-token }}
@@ -192,6 +217,7 @@ runs:
     # the publish times come from the registry; anything missing is stale.
     - id: assert
       name: Assert every @wolffm dependency is at latest
+      if: steps.mirror.outputs.deferred != 'true'
       shell: bash
       env:
         NODE_AUTH_TOKEN: ${{ steps.pnpm.outputs.npm-token }}
@@ -271,7 +297,7 @@ runs:
           '
 
     - name: Post-update
-      if: inputs.post-update != ''
+      if: steps.mirror.outputs.deferred != 'true' && inputs.post-update != ''
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
@@ -279,7 +305,7 @@ runs:
       run: ${{ inputs.post-update }}
 
     - name: Verify before anything is pushed
-      if: inputs.verify != ''
+      if: steps.mirror.outputs.deferred != 'true' && inputs.verify != ''
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
@@ -293,6 +319,7 @@ runs:
 
     - id: commit
       name: Commit to the bot branch and promote it
+      if: steps.mirror.outputs.deferred != 'true'
       shell: bash
       env:
         BOT_BRANCH: ${{ inputs.branch }}

@@ -246,8 +246,10 @@ jobs:
       # resolve-targets.mjs, the file action.yml runs, against a stand-in npm and
       # a local tarball server: targets pinned to GitHub Packages' latest, an
       # @hadoku/* alias waits until npmjs lists it AND serves its tarball, as
-      # does an @hadoku/* version it pins exactly; a mirror that never lands
-      # fails inside the budget.
+      # does an @hadoku/* version it pins exactly. A version past its own
+      # window (from the registries' dates) fails at once; one still inside it
+      # when the budget runs out is handed to a fresh run by a dispatch; an
+      # undated one, or a refused dispatch, fails at the budget.
       - name: npmjs mirror wait cases, against the extracted shell
         run: bash .github/selftest/update-wolffm-mirror-cases.sh
 
