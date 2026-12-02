@@ -31,6 +31,12 @@ echo promote >> "$PROMOTES"
 git push -q origin HEAD:refs/heads/main
 SH
 
+# A stand-in `sleep` on PATH: the push retry's backoff is real seconds on a
+# runner and nothing here should wait for it.
+mkdir -p "$work/bin"
+printf '#!/bin/sh\necho "sleep $*" >> "$SLEEPS"\n' > "$work/bin/sleep"
+chmod +x "$work/bin/sleep"
+
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 fails=0
 
@@ -66,6 +72,13 @@ commit_on_main() {
   git -C "$work/other" push -q origin HEAD:main
 }
 
+# reject_bot_pushes <n>: the origin refuses the next <n> pushes of a bot/*
+# branch the way GitHub did on 11-24 (watchparty 45501211241, "Internal
+# Server Error") and 12-01 (bomberman 46691349599, "fatal error in
+# commit_refs_rules"): `! [remote rejected]`, push exits 1. -1 refuses every one.
+REJECTS=0
+reject_bot_pushes() { REJECTS=$1; }
+
 # case_ <name> <want-exit> <want-changed> <want-promotes> <main-moves: none|args...> -- <bump args...>
 # The checkout is taken BEFORE main moves, as a dispatch pins it.
 case_() {
@@ -80,10 +93,22 @@ case_() {
   git -C "$work/seed" push -q "$work/origin.git" HEAD:main
   git clone -q "$work/origin.git" "$work/co"
   [ "${moves[0]}" = none ] || commit_on_main "${moves[@]}"
+  echo "$REJECTS" > "$work/rejects"
+  cat > "$work/origin.git/hooks/pre-receive" <<HOOK
+#!/usr/bin/env bash
+grep -q ' refs/heads/bot/' || exit 0
+n=\$(cat "$work/rejects")
+[ "\$n" = 0 ] && exit 0
+[ "\$n" = -1 ] || echo \$((n - 1)) > "$work/rejects"
+echo "fatal error in commit_refs_rules"
+exit 1
+HOOK
+  chmod +x "$work/origin.git/hooks/pre-receive"
   state "$work/co" "$@"
-  : > "$work/promotes"; : > "$work/out"
+  : > "$work/promotes"; : > "$work/out"; : > "$work/sleeps"
   local rc=0
-  (cd "$work/co" && env PROMOTES="$work/promotes" GITHUB_OUTPUT="$work/out" \
+  (cd "$work/co" && env PATH="$work/bin:$PATH" SLEEPS="$work/sleeps" \
+    PROMOTES="$work/promotes" GITHUB_OUTPUT="$work/out" \
     GITHUB_ACTION_PATH="$work/action/update-wolffm" \
     BOT_BRANCH=bot/update-wolffm DEFAULT_BRANCH=main \
     REPO_ACTION_KEY=k REPO_ACTION_BROKER=https://example.invalid/mgmt REPO_ACTION_VERB=promote \
@@ -91,8 +116,15 @@ case_() {
   local changed promotes
   changed=$(sed -n 's/^changed=//p' "$work/out")
   promotes=$(wc -l < "$work/promotes" | tr -d ' ')
-  if [ "$rc" != "$want_rc" ] || [ "$changed" != "$want_changed" ] || [ "$promotes" != "$want_promotes" ]; then
-    echo "FAIL $name: exit=$rc changed=$changed promotes=$promotes (wanted exit=$want_rc changed=$want_changed promotes=$want_promotes)"
+  # One backoff per refusal, and four tries at most: 5, 15, 30 s between them.
+  local sleeps want_sleeps
+  sleeps=$(tr '\n' ' ' < "$work/sleeps")
+  case "$REJECTS" in
+    0) want_sleeps='' ;; 1) want_sleeps='sleep 5 ' ;;
+    2) want_sleeps='sleep 5 sleep 15 ' ;; *) want_sleeps='sleep 5 sleep 15 sleep 30 ' ;;
+  esac
+  if [ "$rc" != "$want_rc" ] || [ "$changed" != "$want_changed" ] || [ "$promotes" != "$want_promotes" ] || [ "$sleeps" != "$want_sleeps" ]; then
+    echo "FAIL $name: exit=$rc changed=$changed promotes=$promotes sleeps='$sleeps' (wanted exit=$want_rc changed=$want_changed promotes=$want_promotes sleeps='$want_sleeps')"
     sed 's/^/    /' "$work/log"
     fails=$((fails + 1))
   else
@@ -110,6 +142,14 @@ case_ 'main already moved PAST the bump'               0 false 0 4.20.7 5.13.0 l
 # main carries only part of the bump: task-ui-components is still older there.
 case_ 'main carries part of the bump: a real conflict' 1 ''    0 4.20.5 5.12.19 landed -- 4.20.6 5.12.19 new
 case_ 'main moved elsewhere, lockfile-only bump'       1 ''    0 4.20.5 5.12.18 other  -- 4.20.5 5.12.18 new
+# hadoku-actions#10: a server-side refusal of the bot-branch push is retried.
+reject_bot_pushes 1
+case_ 'bot push refused once, then accepted'           0 true  1 none                  -- 4.20.6 5.12.19 new
+reject_bot_pushes 3
+case_ 'bot push refused three times, then accepted'    0 true  1 none                  -- 4.20.6 5.12.19 new
+reject_bot_pushes -1
+case_ 'bot push refused every time: fails, no promote' 1 ''    0 none                  -- 4.20.6 5.12.19 new
+reject_bot_pushes 0
 
 if [ "$fails" -gt 0 ]; then
   echo "::error::$fails update-wolffm case(s) failed"

@@ -226,8 +226,9 @@ jobs:
 
       # The commit-and-promote shell EXTRACTED from action.yml, against a
       # throwaway origin and a stand-in promote: a re-run after a landed bump
-      # ends green with no promote, and a real conflict still fails.
-      - name: promote, re-run and conflict cases, against the extracted shell
+      # ends green with no promote, a real conflict still fails, and a bot
+      # push the origin refuses is retried, four tries at most.
+      - name: promote, re-run, conflict and push-retry cases, against the extracted shell
         run: bash .github/selftest/update-wolffm-cases.sh
 
       # The latest-version assert EXTRACTED from action.yml, against a stand-in

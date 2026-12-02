@@ -351,10 +351,16 @@ published *while* this job is running is
 forgiven rather than flagged as drift, as long as nothing older was missed
 (issue #1). A re-run of a promote that already landed is recognised and
 ends cleanly rather than conflicting with its own prior commit (issue #3).
+GitHub now and then refuses the bot-branch push for reasons of its own:
+`Internal Server Error` once, `fatal error in commit_refs_rules` once, in a
+repo with no ruleset at all, 2 of 777 runs over a week (issue #10). Each
+passed on the next run with no change, so a refused push is tried four times,
+5, 15 and 30 s apart, before the run fails.
 
 **Limits**: the wait and the install's retries share `wait-budget-s` (390 s
 by default) in one job, and the rest of a run takes about two minutes plus
-`verify`, so the caller's `timeout-minutes` must be at least 10. The hand-off
+`verify`, so the caller's `timeout-minutes` must be at least 10. Each refused
+push the retry rides out adds up to 50 s. The hand-off
 relies on the caller listening for `wolffm_published`. With the fleet's
 `cancel-in-progress` concurrency, the new run may cancel the one that sent
 it: that is the hand-off, not a failure. The caller must check out
