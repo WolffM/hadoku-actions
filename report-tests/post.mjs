@@ -6,7 +6,8 @@
  *
  * Env:
  *   DOC          the document's path (cli.mjs's OUT)
- *   SERVICE_KEY  the repo's KEY_SERVICE_<APP>, sent as X-User-Key
+ *   SERVICE_KEY  the repo's KEY_SERVICE_<APP>, sent as X-User-Key (with this
+ *                machine's X-Hadoku-Install beside it, install-id.mjs)
  *   ENDPOINT     the store's ingest URL
  *
  * Advisory, like the reader: an unset key, a refusal or an unreachable store
@@ -17,6 +18,7 @@
 import { readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { pathToFileURL } from 'node:url';
+import { installHeaders } from './install-id.mjs';
 
 // Cloudflare refuses a bare runtime User-Agent on hadoku.me
 // (hadoku_site docs/operations/CLOUDFLARE_UA_BLOCK.md).
@@ -37,6 +39,7 @@ export async function postDocument({ doc, key, endpoint, fetchImpl = fetch, retr
 					'Content-Type': 'application/json',
 					'Content-Encoding': 'gzip',
 					'X-User-Key': key,
+					...installHeaders(),
 					'User-Agent': UA,
 				},
 				body,

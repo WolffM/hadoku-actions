@@ -21,7 +21,12 @@ case "$timeout$interval" in *[!0-9]*) echo "::error::timeout-seconds and interva
 out="$RUNNER_TEMP/wait-for-live.$$"
 trap 'rm -f "$out"' EXIT
 headers=(-A 'hadoku-ci-wait-for-live' -H 'Cache-Control: no-cache')
-[ -z "${WAIT_KEY:-}" ] || headers+=(-H "X-User-Key: $WAIT_KEY")
+# This machine's installation id goes beside the key: the edge pages when a
+# key is used from a network it has not seen, unless the request carries an
+# id it knows (report-tests/install-id.mjs). No file, or not 32 hex, sends none.
+install=$(tr -d '[:space:]' 2>/dev/null < "${XDG_CONFIG_HOME:-$HOME/.config}/hadoku/install-id") || install=''
+[[ $install =~ ^[0-9a-f]{32}$ ]] || install=''
+[ -z "${WAIT_KEY:-}" ] || headers+=(-H "X-User-Key: $WAIT_KEY" ${install:+-H "X-Hadoku-Install: $install"})
 
 waited=0
 last='nothing yet'

@@ -19,6 +19,8 @@
  * not a reason to lose its results. The warning is printed, never swallowed.
  */
 
+import { installHeaders } from '../report-tests/install-id.mjs';
+
 const { ENDPOINT, SERVICE_KEY, APP, REF, HEAD_SHA, REPO, GH_TOKEN } = process.env;
 const API = process.env.GITHUB_API_URL || 'https://api.github.com';
 const UA = 'Mozilla/5.0 (compatible; hadoku-report-e2e)';
@@ -69,7 +71,7 @@ async function main() {
 	}
 	const store = ENDPOINT.replace(/\/+(results\/*)?$/, '');
 	const q = new URLSearchParams({ app: APP, ...(REF ? { ref: REF } : {}) });
-	const { run } = await get(`${store}/runs/last-green?${q}`, { 'X-User-Key': SERVICE_KEY });
+	const { run } = await get(`${store}/runs/last-green?${q}`, { 'X-User-Key': SERVICE_KEY, ...installHeaders() });
 	const base = run?.head_sha ?? null;
 	if (!base) return { ...EMPTY, note: `the store has no green run of ${APP}${REF ? ` on ${REF}` : ''} yet` };
 	if (base === HEAD_SHA) return { base_sha: base, commits_since_base: 0, commits: [], dep_bumps: [] };

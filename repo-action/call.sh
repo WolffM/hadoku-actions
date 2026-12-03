@@ -28,11 +28,16 @@ url="${REPO_ACTION_BROKER}/api/repo/${REPO_ACTION_VERB}"
 out="$RUNNER_TEMP/repo-action.$$"
 # Seconds to wait before each retry; the length is the number of retries.
 delays=(4 8 15 30 30 30)
+# This machine's installation id goes beside the key: the edge pages when a
+# key is used from a network it has not seen, unless the request carries an
+# id it knows (report-tests/install-id.mjs). No file, or not 32 hex, sends none.
+install=$(tr -d '[:space:]' 2>/dev/null < "${XDG_CONFIG_HOME:-$HOME/.config}/hadoku/install-id") || install=''
+[[ $install =~ ^[0-9a-f]{32}$ ]] || install=''
 tries=$(( ${#delays[@]} + 1 ))
 for (( attempt = 1; attempt <= tries; attempt++ )); do
   code=$(curl -sS -m 60 -o "$out" -w '%{http_code}' -X POST \
     -A 'hadoku-ci-repo-action' \
-    -H "X-User-Key: $REPO_ACTION_KEY" \
+    -H "X-User-Key: $REPO_ACTION_KEY" ${install:+-H "X-Hadoku-Install: $install"} \
     -H 'Content-Type: application/json' \
     --data "$REPO_ACTION_BODY" "$url" || true)
   [ -z "$code" ] && code='000'

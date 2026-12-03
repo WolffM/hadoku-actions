@@ -197,6 +197,13 @@ runs:
         # inventing a second failure, which is what tenhands' taskauto relies on
         # when it posts a previous run's conclusion — while giving each job its
         # own row. The value stays opaque; nothing parses it back to a run number.
+
+        # This machine's installation id goes beside the key: the edge pages when a
+        # key is used from a network it has not seen, unless the request carries an
+        # id it knows (report-tests/install-id.mjs). No file, or not 32 hex, sends none.
+        install=$(tr -d '[:space:]' 2>/dev/null < "${XDG_CONFIG_HOME:-$HOME/.config}/hadoku/install-id") || install=''
+        [[ $install =~ ^[0-9a-f]{32}$ ]] || install=''
+
         # The job's own temp dir, never a fixed name in the shared /tmp: two jobs
         # on one node overwrote each other's body, and a file left by another
         # user cannot be overwritten at all. claw-5, 2026-10-28: after its CI
@@ -228,7 +235,7 @@ runs:
           hdr="${body%.json}.headers"
           code=$(curl -sS --connect-timeout 10 --max-time 30 -o /dev/null -D "$hdr" -w '%{http_code}' \
             -X POST https://hadoku.me/health/api/jobs \
-            -H "X-User-Key: $SERVICE_KEY" \
+            -H "X-User-Key: $SERVICE_KEY" ${install:+-H "X-Hadoku-Install: $install"} \
             -H 'Content-Type: application/json' \
             --data @"$body") || true
           case "$code" in

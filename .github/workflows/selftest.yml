@@ -166,6 +166,21 @@ jobs:
       - name: retry outlasts a mgmt-api restart, and never retries a refusal
         run: bash .github/selftest/repo-action-cases.sh
 
+  # Every keyed call to hadoku.me carries the machine's installation id beside
+  # the key, and only a well-formed one: each caller runs for real against a
+  # local stand-in that records the headers, on a machine with the id in
+  # ~/.config, under XDG_CONFIG_HOME, malformed, and absent.
+  install-id:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: every keyed caller sends X-Hadoku-Install, and only a valid one
+        run: bash .github/selftest/install-id-cases.sh
+
   # wait-for-live and prune-prereleases, each against the REAL script with a
   # stand-in curl: the live ones poll a deployed route and delete real releases,
   # so their callers cover that path.
@@ -1406,7 +1421,7 @@ jobs:
           mkdir -p reports
           node --test --test-reporter=spec --test-reporter-destination=stdout \
             --test-reporter=junit --test-reporter-destination=reports/report-tests.xml \
-            report-tests/parsers.test.mjs report-tests/post.test.mjs
+            report-tests/parsers.test.mjs report-tests/post.test.mjs report-tests/install-id.test.mjs
       - name: Report the tests
         if: always()
         uses: WolffM/hadoku-actions/report-tests@v1

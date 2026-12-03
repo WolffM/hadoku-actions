@@ -39,6 +39,8 @@ git-push/push.sh             the push retry, shared by git-push's own action
                               and update-wolffm's bot-branch push
 vault-fetch/fetch.sh         the vault read, shared by vault-fetch's own
                               action and setup-pnpm's vault path
+report-tests/install-id.mjs  the machine's X-Hadoku-Install header, read by
+                              report-tests and report-e2e's .mjs callers
 next-version/next-version.mjs   the version arithmetic, with its own test file
 publish-gate/compare.mjs        the tarball comparison, with its own test file
 publish-gate/gate.mjs           the skip rules around it (reads next-version.mjs

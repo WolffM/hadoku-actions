@@ -24,6 +24,7 @@
  */
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
+import { installHeaders } from '../report-tests/install-id.mjs';
 
 const env = process.env;
 const UA = 'Mozilla/5.0 (compatible; hadoku-report-e2e)';
@@ -85,6 +86,7 @@ async function postRun(record) {
 				'Content-Type': 'application/json',
 				'Content-Encoding': 'gzip',
 				'X-User-Key': env.SERVICE_KEY,
+				...installHeaders(),
 				'User-Agent': UA,
 			},
 			body: gzipSync(JSON.stringify(record)),

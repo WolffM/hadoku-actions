@@ -25,6 +25,12 @@ if [ -z "$KEY" ]; then
   exit 1
 fi
 
+# This machine's installation id goes beside the key: the edge pages when a
+# key is used from a network it has not seen, unless the request carries an
+# id it knows (report-tests/install-id.mjs). No file, or not 32 hex, sends none.
+install=$(tr -d '[:space:]' 2>/dev/null < "${XDG_CONFIG_HOME:-$HOME/.config}/hadoku/install-id") || install=''
+[[ $install =~ ^[0-9a-f]{32}$ ]] || install=''
+
 # GET the value. 200 = ok; 403 = ACL denied (operator must
 # grant); 404 = key not in vault; 503 = vault sealed.
 # Real UA: hadoku.me's WAF 403/challenges bare curl user-agents,
@@ -69,7 +75,7 @@ for attempt in 1 2 3; do
   # transport failure reported `content-type: 000 -`.
   meta=$(curl -sS -m 30 -o /tmp/vault-resp.$$ -w '%{http_code} %{content_type}' \
     -A 'hadoku-ci-vault-fetch' \
-    -H "X-User-Key: $KEY" \
+    -H "X-User-Key: $KEY" ${install:+-H "X-Hadoku-Install: $install"} \
     "$BROKER/api/secrets/get/$name" || true)
   [ -z "$meta" ] && meta='000 '
   code=${meta%% *}

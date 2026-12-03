@@ -1,8 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
+import { resetInstallHeaders } from './install-id.mjs';
 import { postDocument, UA } from './post.mjs';
+
+// Never this machine's own id: every case reads a config dir of its own.
+process.env.XDG_CONFIG_HOME = mkdtempSync(join(tmpdir(), 'post-test-'));
 
 /** A real HTTP server that answers each request with the next status. */
 async function store(statuses) {
@@ -35,6 +42,28 @@ test('posts the document gzipped, with the key and a real User-Agent', async () 
 	assert.equal(headers['x-user-key'], 'k1');
 	assert.equal(headers['user-agent'], UA);
 	assert.deepEqual(JSON.parse(gunzipSync(body).toString()), DOC);
+});
+
+test('the machine\'s installation id rides beside the key, and only when there is one', async () => {
+	const id = 'fedcba9876543210fedcba9876543210';
+	const dir = mkdtempSync(join(tmpdir(), 'post-test-'));
+	mkdirSync(join(dir, 'hadoku'));
+	writeFileSync(join(dir, 'hadoku', 'install-id'), `${id}\n`);
+	const s = await store([200]);
+	try {
+		resetInstallHeaders();
+		await postDocument({ doc: DOC, key: 'k1', endpoint: s.url, retryDelayMs: 0 });
+		process.env.XDG_CONFIG_HOME = dir;
+		resetInstallHeaders();
+		await postDocument({ doc: DOC, key: 'k1', endpoint: s.url, retryDelayMs: 0 });
+	} finally {
+		resetInstallHeaders();
+		await s.close();
+	}
+	assert.equal(s.seen.length, 2);
+	assert.equal(s.seen[0].headers['x-hadoku-install'], undefined);
+	assert.equal(s.seen[1].headers['x-user-key'], 'k1');
+	assert.equal(s.seen[1].headers['x-hadoku-install'], id);
 });
 
 test('a 5xx is retried once, then succeeds', async () => {

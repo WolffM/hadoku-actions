@@ -12,6 +12,17 @@ workflow on the default branch references it. An unset secret reads as an
 empty string, not an error, so most actions here warn and skip rather than
 fail the caller's build — check the run log the first time.
 
+Every action that sends a key to hadoku.me (report-job, report-e2e,
+report-tests, vault-fetch, setup-pnpm's vault path, repo-action,
+wait-for-live) also sends the runner machine's installation id as
+`X-Hadoku-Install`, read from `$XDG_CONFIG_HOME/hadoku/install-id` (default
+`~/.config`), when that file holds one. The edge pages the operator when a key
+is used from a network it has not seen for that identity unless the request
+carries an id it knows, and hokon's VPN exit moves. dev-vault writes the file;
+nothing here creates it, so a hosted runner sends none. The id is never printed.
+`.github/selftest/install-id-cases.sh` runs every caller against a stand-in
+that records the headers.
+
 ## report-job
 
 [`report-job/action.yml`](../../report-job/action.yml) POSTs one job's outcome
