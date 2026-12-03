@@ -201,6 +201,17 @@ reports from three repos on 2026-11-24 (vitest, node:test and pytest; 779,
 101 and 4,832 tests), every test parsed, no id repeated within a run, and the
 largest document was 1.4 MB, 78 KB gzipped.
 
+**Burn-in gate** (`gate: 'true'`). A new test, or one that has
+turned flaky on main, cannot fail main until it has passed 5 runs in a row.
+The store answers each post with the run's burn-in verdict, and with `gate`
+this step becomes the job's verdict on its test steps: those run with
+`continue-on-error: true`, and `outcomes` names each one with the reports it
+writes. A failed step still fails the job unless the store cleared the run:
+every failure in it is of a test in burn-in, the failed step's own reports hold
+a failed test, every report parsed, nothing failed outside a test, and no test
+went missing. The run summary names each demoted test for its author. With no
+answer from the store, it fails the job (`gate.mjs`).
+
 ## setup-pnpm and vault-fetch
 
 [`setup-pnpm/action.yml`](../../setup-pnpm/action.yml) installs Node,

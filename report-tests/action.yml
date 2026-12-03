@@ -2,7 +2,8 @@ name: Report tests
 description: >-
   Read every test report a job wrote (Playwright, vitest, jest, pytest,
   node:test, any JUnit XML) into one per-test document, print it, and post it
-  to the fleet test store. Advisory: it never fails the job.
+  to the fleet test store. Advisory: it never fails the job, unless `gate` hands
+  it the job's verdict on its test steps (burn-in).
 
 # WHY
 # ---
@@ -49,6 +50,21 @@ inputs:
       the hub posts it (hadoku_site mgmt-api scraper-collab:deploy-on-green).
     default: 'false'
 
+  gate:
+    description: >-
+      'true' to make this step the job's verdict on its test steps, with
+      burn-in (hadoku_site#720): the test steps run with `continue-on-error:
+      true` and `outcomes` names each one; a failed one still fails the job
+      unless the store cleared the run (every failure is of a test still in
+      burn-in, every report parsed, nothing missing). Needs `key`; fails
+      closed on no answer.
+    default: 'false'
+  outcomes:
+    description: >-
+      With `gate`: one line per gated test step, `<steps.<id>.outcome> <report
+      path or glob> ...`, naming the reports that step writes.
+    default: ''
+
 outputs:
   document:
     description: Path of the normalised document.
@@ -88,6 +104,7 @@ runs:
         SERVICE_KEY: ${{ inputs.key }}
         ENDPOINT: ${{ inputs.endpoint }}
         JOB_STATUS: ${{ job.status }}
+        RESPONSE: ${{ runner.temp }}/report-tests-response.json
       # A cancelled job (superseded by a newer push, or stopped by hand) is
       # not a test result: the suite it cut off would land as `missing`, which
       # reads as a crash. It is printed above and not posted.
@@ -97,3 +114,19 @@ runs:
           exit 0
         fi
         node "$GITHUB_ACTION_PATH/post.mjs" || echo "::warning title=report-tests::the poster itself crashed (exit $?)"
+    # The gate: after the post, so the store's answer is in hand. A gated job's
+    # test steps continue on error, so this step is what fails it.
+    - name: the job's verdict on its test steps (burn-in)
+      if: inputs.gate == 'true'
+      shell: bash
+      env:
+        OUTCOMES: ${{ inputs.outcomes }}
+        DOC: ${{ runner.temp }}/report-tests.json
+        RESPONSE: ${{ runner.temp }}/report-tests-response.json
+        RELAY: ${{ inputs.relay }}
+      run: |
+        if [ "$RELAY" = true ]; then
+          echo "::error title=report-tests gate::gate needs the store's answer, and a relayed document gets none"
+          exit 1
+        fi
+        node "$GITHUB_ACTION_PATH/gate.mjs"

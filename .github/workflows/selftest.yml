@@ -1421,7 +1421,7 @@ jobs:
           mkdir -p reports
           node --test --test-reporter=spec --test-reporter-destination=stdout \
             --test-reporter=junit --test-reporter-destination=reports/report-tests.xml \
-            report-tests/parsers.test.mjs report-tests/post.test.mjs report-tests/install-id.test.mjs
+            report-tests/parsers.test.mjs report-tests/post.test.mjs report-tests/install-id.test.mjs report-tests/gate.test.mjs
       - name: Report the tests
         if: always()
         uses: WolffM/hadoku-actions/report-tests@v1
@@ -1454,6 +1454,33 @@ jobs:
           if (s !== "node-test:ok jest:ok vitest:ok playwright:ok pytest:ok vitest:missing node-test:ok node-test:ok vitest:missing") throw new Error(s);
           if (!d.tests.length || d.tests.some((t) => !t.runner || !t.test_name)) throw new Error("bad rows");
           console.log(d.tests.length, "tests from", d.reports.length, "reports:", s);'
+
+      # The gate fails closed: a failed test step with no store answer (no key,
+      # so nothing is posted) must fail the step, and a green one must not.
+      - name: gate, a failed test step and no store answer
+        id: gate_red
+        continue-on-error: true
+        uses: ./report-tests
+        with:
+          suite: selftest-gate
+          reports: vitest report-e2e/fixtures/vitest-report.json
+          gate: 'true'
+          outcomes: failure report-e2e/fixtures/vitest-report.json
+      - name: gate, every test step green
+        id: gate_green
+        uses: ./report-tests
+        with:
+          suite: selftest-gate
+          reports: vitest report-e2e/fixtures/vitest-report.json
+          gate: 'true'
+          outcomes: success report-e2e/fixtures/vitest-report.json
+      - name: assert the red one failed and the green one passed
+        env:
+          RED: ${{ steps.gate_red.outcome }}
+          GREEN: ${{ steps.gate_green.outcome }}
+        run: |
+          echo "red=$RED green=$GREEN"
+          [ "$RED" = failure ] && [ "$GREEN" = success ]
 
   setup-nextest:
     runs-on: ubuntu-latest

@@ -118,6 +118,32 @@ is read, and a pattern that matches nothing warns as a missing report.
 `report-tests-<suite>` for the hub to post, for a repo on GitHub-hosted
 runners that cannot reach the store and must not hold a key.
 
+`gate: 'true'` makes the step the job's verdict on its test steps, with
+burn-in: a new or flaky test's failure on main does not fail the job once the
+store clears the run (hadoku_site#720). The test steps continue on error and
+are named with their reports:
+
+```yaml
+- name: Test
+  id: unit
+  continue-on-error: true
+  run: pnpm vitest run --reporter=default --reporter=json --outputFile.json=vitest.json
+
+- name: Report the tests
+  if: always()
+  uses: WolffM/hadoku-actions/report-tests@v1
+  with:
+    suite: unit
+    key: ${{ secrets.KEY_SERVICE_MYAPP }}
+    reports: vitest vitest.json
+    gate: 'true'
+    outcomes: ${{ steps.unit.outcome }} vitest.json
+```
+
+Gate only steps that run tests and nothing else: a failed step is cleared
+only by failed tests in its own reports, and anything else (a missing report,
+an error outside a test, no answer from the store) fails the job.
+
 ## `report-e2e`
 
 ```yaml
