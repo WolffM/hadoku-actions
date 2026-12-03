@@ -18,8 +18,9 @@ features:
   - name: repo-action
     summary: 'Asks the account management API to fast-forward a bot branch onto the default branch, or to send a release notification.'
     anchor: repo-action-and-repo-action-cli
-  - name: update-wolffm
-    summary: "Bumps the account's own packages to their latest versions, commits to a bot branch, and promotes it through repo-action."
+  - name: update-wolffm and git-push
+    summary: "Bumps the account's own packages to their latest versions, commits to a bot branch, and promotes it through repo-action. Its push goes through git-push, which retries a push GitHub refuses for reasons of its own."
+    anchor: update-wolffm
   - name: publish-npmjs
     summary: "Mirrors an already-built package from the account's own registry to npmjs, behind a leak gate, across a two-job trusted-publishing handoff."
   - name: next-version and publish-gate

@@ -16,6 +16,7 @@ one.
 | [`setup-python-venv`](../../setup-python-venv/action.yml) | Sets up Python, then builds an isolated throwaway venv. |
 | [`repo-action`](../../repo-action/action.yml) | Fast-forwards a bot branch onto the default branch, or sends a release notification. |
 | [`repo-action-cli`](../../repo-action-cli/action.yml) | Exposes `repo-action`'s own script as `$REPO_ACTION`, for a caller that must retry it from inside a loop. |
+| [`git-push`](../../git-push/action.yml) | Pushes one refspec, retrying when the remote refuses it. |
 | [`update-wolffm`](../../update-wolffm/action.yml) | Bumps every `@wolffm/*` dependency to latest and promotes the result through `repo-action`. |
 | [`publish-npmjs`](../../publish-npmjs/action.yml) | Mirrors an already-built `@wolffm/*` package to npmjs as `@hadoku/*`: this half packs and leak-checks it, and [`publish-npmjs/publish`](../../publish-npmjs/publish/action.yml) is the second, GitHub-hosted half that runs the trusted-publishing handoff. |
 | [`next-version`](../../next-version/action.yml) | Computes one patch above the newest published version. |
@@ -34,6 +35,8 @@ publish-npmjs/publish/       the second, GitHub-hosted half of publish-npmjs
 publish-npmjs/publish/publish.sh   the publish loop that half's action.yml calls
 repo-action/call.sh          the HTTP call repo-action, repo-action-cli and
                               update-wolffm all share
+git-push/push.sh             the push retry, shared by git-push's own action
+                              and update-wolffm's bot-branch push
 vault-fetch/fetch.sh         the vault read, shared by vault-fetch's own
                               action and setup-pnpm's vault path
 next-version/next-version.mjs   the version arithmetic, with its own test file
@@ -55,6 +58,8 @@ other call directly into the other action's own script instead:
 flowchart LR
     UpdateWolffm["update-wolffm"] -->|uses:| SetupPnpm["setup-pnpm"]
     UpdateWolffm -->|promote| RepoActionScript["repo-action/call.sh"]
+    UpdateWolffm -->|bot push| GitPushScript["git-push/push.sh"]
+    GitPush["git-push"] --> GitPushScript
     RepoAction["repo-action"] --> RepoActionScript
     RepoActionCli["repo-action-cli"] -->|$REPO_ACTION| RepoActionScript
     SetupPnpm -->|vault-key| VaultFetchScript["vault-fetch/fetch.sh"]

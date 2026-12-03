@@ -351,11 +351,8 @@ published *while* this job is running is
 forgiven rather than flagged as drift, as long as nothing older was missed
 (issue #1). A re-run of a promote that already landed is recognised and
 ends cleanly rather than conflicting with its own prior commit (issue #3).
-GitHub now and then refuses the bot-branch push for reasons of its own:
-`Internal Server Error` once, `fatal error in commit_refs_rules` once, in a
-repo with no ruleset at all, 2 of 777 runs over a week (issue #10). Each
-passed on the next run with no change, so a refused push is tried four times,
-5, 15 and 30 s apart, before the run fails.
+The bot-branch push goes through `git-push`'s retry (below), because GitHub
+refused it twice in 777 runs for reasons of its own (issue #10).
 
 **Limits**: the wait and the install's retries share `wait-budget-s` (390 s
 by default) in one job, and the rest of a run takes about two minutes plus
@@ -367,6 +364,27 @@ it: that is the hand-off, not a failure. The caller must check out
 with the default `GITHUB_TOKEN` (no `token:` override) and grant `contents:
 write` — that token can push the bot
 branch but, deliberately, not the protected default branch directly.
+
+## git-push
+
+[`git-push/push.sh`](../../git-push/push.sh) is `git push` with its
+arguments passed through, retried when the remote refuses: four tries, 5, 15
+and 30 s apart, about 50 s in all.
+[`git-push/action.yml`](../../git-push/action.yml) is the `uses:` form, for
+one refspec. GitHub refuses a push now and then for reasons of its own. In
+777 `update-wolffm` runs from 11-24 to 12-01 it answered `! [remote
+rejected]` twice: `Internal Server Error` once, and `fatal error in
+commit_refs_rules` once, in a repo with no ruleset at all (issue #10). Both
+times the next run passed with nothing changed. The retry started inside
+`update-wolffm` and moved here so the account's other CI pushes could share
+it: the release that moves this repo's own `v1`, a game's release tag and a
+daily commit job.
+
+**Limits**: it retries every refusal, because GitHub's reasons are not a
+fixed list. A refusal no retry can change, such as a protected ref or a
+non-fast-forward, fails the same way about 50 s later. Only a push that is
+safe to repeat belongs here: a ref set to a known commit, a force-push, a
+tag.
 
 ## publish-npmjs
 

@@ -1,0 +1,44 @@
+name: git push, retried
+description: >-
+  Push one refspec, and retry it when the remote refuses: GitHub refuses a
+  push now and then for reasons of its own and takes the same push a few
+  seconds later. Four tries, 5, 15 and 30 s apart.
+
+# The retry is push.sh, which update-wolffm calls directly; this is the
+# `uses:` form for a workflow. The caller must have checked out the repo with
+# a credential that can push the ref (`contents: write`, or a token).
+
+inputs:
+  refspec:
+    description: What to push, as git push takes it, e.g. HEAD:refs/heads/main or refs/tags/v1.
+    required: true
+  remote:
+    required: false
+    default: origin
+  force:
+    description: "'true' force-pushes."
+    required: false
+    default: 'false'
+  working-directory:
+    description: The checkout, relative to the workspace.
+    required: false
+    default: .
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        REFSPEC: ${{ inputs.refspec }}
+        REMOTE: ${{ inputs.remote }}
+        FORCE: ${{ inputs.force }}
+      run: |
+        set -euo pipefail
+        case "$FORCE" in
+          true) force=(--force) ;;
+          false) force=() ;;
+          *) echo "::error::force must be 'true' or 'false', got '$FORCE'"; exit 1 ;;
+        esac
+        [ -n "$REFSPEC" ] || { echo "::error::refspec is empty"; exit 1; }
+        bash "$GITHUB_ACTION_PATH/push.sh" "${force[@]}" "$REMOTE" "$REFSPEC"

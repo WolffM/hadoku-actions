@@ -23,6 +23,7 @@ reference.
 | [`setup-nextest`](setup-nextest/action.yml) | A pinned, sha256-checked prebuilt cargo-nextest on `PATH`, so a Rust test step writes JUnit for `report-tests`. |
 | [`repo-action`](repo-action/action.yml) | Asks mgmt-api, with this repo's own service key, to promote a `bot/*` branch onto the default branch or to notify hadoku_site. What every child repo used `HADOKU_SITE_TOKEN` for. |
 | [`update-wolffm`](update-wolffm/action.yml) | Bumps `@wolffm/*` to latest, pushes `bot/update-wolffm` with the job's own token, and promotes it through mgmt-api. Replaces twenty drifted `update-wolffm.yml` bodies and their `HADOKU_SITE_TOKEN`. |
+| [`git-push`](git-push/action.yml) | `git push` one refspec, retried when the remote refuses it: four tries, 5, 15 and 30 s apart. GitHub refuses a push now and then for reasons of its own (issue #10). |
 | [`repo-action-cli`](repo-action-cli/action.yml) | Exports `$REPO_ACTION`, the path of `repo-action`'s script, for a step that must promote from inside its own retry loop. Exit 2 means the default branch moved. |
 | [`publish-npmjs`](publish-npmjs/action.yml) | Republishes an already-built `@wolffm/*` package to npmjs as `@hadoku/*`, in the same job as its GitHub Packages publish, behind a leak gate. Only the names in `public-packages.json`. |
 | [`next-version`](next-version/action.yml) | Sets `package.json`'s version, in the CI workspace only, to one patch above the newest on the registry. Nothing is committed back. |
@@ -285,13 +286,33 @@ permissions:
   contents: write   # GITHUB_TOKEN pushes bot/update-wolffm; it cannot touch protected main
 steps:
   # ... commit the change, then:
-  - run: git push --force origin HEAD:refs/heads/bot/update-wolffm
+  - uses: WolffM/hadoku-actions/git-push@v1
+    with:
+      refspec: HEAD:refs/heads/bot/update-wolffm
+      force: 'true'
   - uses: WolffM/hadoku-actions/repo-action@v1
     with:
       verb: promote
       body: '{"branch":"bot/update-wolffm"}'
       service-key: ${{ secrets.KEY_SERVICE_<REPO> }}
 ```
+
+## `git-push`
+
+```yaml
+- uses: WolffM/hadoku-actions/git-push@v1
+  with:
+    refspec: refs/tags/release/${{ steps.gate.outputs.version }}  # or HEAD:refs/heads/main
+    force: 'false'            # 'true' force-pushes
+    # remote: origin
+    # working-directory: .
+```
+
+Only a push that is safe to repeat belongs here: a ref set to a known commit,
+a force-push, a tag. A refusal no retry can change (a protected ref, a
+non-fast-forward) fails the same way, about 50 s later. From inside a shell,
+`bash <checkout of hadoku-actions>/git-push/push.sh <git push arguments>` is
+the same retry; `update-wolffm` calls it that way.
 
 ## `publish-npmjs`
 

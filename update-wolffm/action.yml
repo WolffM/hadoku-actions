@@ -373,25 +373,6 @@ runs:
             process.exit(checked ? 0 : 1);
           '
         }
-        # GitHub refuses a push now and then for reasons of its own: 2 of 777
-        # runs 11-24..12-01, "Internal Server Error" (watchparty 45501211241)
-        # and "fatal error in commit_refs_rules" (bomberman 46691349599, a
-        # repo with no ruleset and no rule on bot/*). Both are `! [remote
-        # rejected]` with exit 1, and the next run passed with no change. So
-        # every failed push is retried, ~50 s in all; a refusal that is not
-        # transient fails the same way, 50 s later.
-        push_bot() {
-          local delays=(5 15 30) i
-          for (( i = 0; ; i++ )); do
-            git push -q --force origin "HEAD:refs/heads/$BOT_BRANCH" && return 0
-            if [ "$i" -ge "${#delays[@]}" ]; then
-              echo "::error::push of $BOT_BRANCH refused $((i + 1)) times; nothing was promoted"
-              return 1
-            fi
-            echo "::warning::push of $BOT_BRANCH refused (try $((i + 1))); retrying in ${delays[$i]}s"
-            sleep "${delays[$i]}"
-          done
-        }
         export REPO_ACTION_BODY="{\"branch\":\"$BOT_BRANCH\"}"
         for attempt in 1 2 3; do
           # Rebase BEFORE every push, the first included. A dispatch pins the
@@ -418,7 +399,8 @@ runs:
             echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          push_bot
+          # Retried on a refusal: GitHub refuses one now and then (issue #10).
+          bash "$GITHUB_ACTION_PATH/../git-push/push.sh" -q --force origin "HEAD:refs/heads/$BOT_BRANCH"
           rc=0; bash "$GITHUB_ACTION_PATH/../repo-action/call.sh" || rc=$?
           if [ "$rc" -eq 0 ]; then
             git push -q origin --delete "$BOT_BRANCH" || echo "::warning::could not delete $BOT_BRANCH; the next run force-pushes it"

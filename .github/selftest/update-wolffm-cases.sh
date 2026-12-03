@@ -24,7 +24,9 @@ assert "${{" not in body, "an expression in the run body is untestable here"
 open(sys.argv[2], "w").write(body)
 PY
 
-mkdir -p "$work/action/update-wolffm" "$work/action/repo-action"
+mkdir -p "$work/action/update-wolffm" "$work/action/repo-action" "$work/action/git-push"
+# The real push retry, not a stand-in: the push-refused cases below test it.
+cp "$root/git-push/push.sh" "$work/action/git-push/push.sh"
 cat > "$work/action/repo-action/call.sh" <<'SH'
 #!/usr/bin/env bash
 echo promote >> "$PROMOTES"

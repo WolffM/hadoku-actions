@@ -218,6 +218,46 @@ jobs:
           DELETED: ${{ steps.dry.outputs.deleted }}
         run: '[ "$DELETED" = 0 ] || { echo "::error::deleted=$DELETED"; exit 1; }'
 
+  git-push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+
+      # The composite shell EXTRACTED from action.yml and the real push.sh,
+      # against a throwaway origin that refuses the next N pushes: refused
+      # pushes are retried 5/15/30 s apart, a fourth refusal fails, a moved
+      # tag still needs force, and bad inputs fail before any push.
+      - name: retry cases, against the extracted shell
+        run: bash .github/selftest/git-push-cases.sh
+
+      # The action itself, through `uses:`, so its inputs reach push.sh: an
+      # origin that refuses the first push takes the second, 5 s later.
+      - name: An origin that refuses one push
+        run: |
+          set -euo pipefail
+          o="$RUNNER_TEMP/origin.git"
+          git init -q --bare -b main "$o"
+          echo 1 > "$RUNNER_TEMP/rejects"
+          printf '#!/usr/bin/env bash\nn=$(cat "%s")\n[ "$n" = 0 ] && exit 0\necho 0 > "%s"\necho "fatal error in commit_refs_rules"\nexit 1\n' \
+            "$RUNNER_TEMP/rejects" "$RUNNER_TEMP/rejects" > "$o/hooks/pre-receive"
+          chmod +x "$o/hooks/pre-receive"
+          git init -q -b main push-co
+          git -C push-co -c user.name=t -c user.email=t@t commit -q --allow-empty -m one
+          git -C push-co remote add origin "$o"
+      - uses: ./git-push
+        with:
+          refspec: HEAD:refs/heads/main
+          working-directory: push-co
+      - name: The origin took the push on its second try
+        run: |
+          set -euo pipefail
+          [ "$(cat "$RUNNER_TEMP/rejects")" = 0 ] || { echo "::error::the hook never refused"; exit 1; }
+          want=$(git -C push-co rev-parse HEAD)
+          got=$(git -C "$RUNNER_TEMP/origin.git" rev-parse refs/heads/main)
+          [ "$got" = "$want" ] || { echo "::error::origin main is '$got', not $want"; exit 1; }
+          echo "origin main = $got"
+
   update-wolffm:
     runs-on: ubuntu-latest
     timeout-minutes: 5
