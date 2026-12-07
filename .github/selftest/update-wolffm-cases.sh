@@ -29,6 +29,10 @@ mkdir -p "$work/action/update-wolffm" "$work/action/repo-action" "$work/action/g
 cp "$root/git-push/push.sh" "$work/action/git-push/push.sh"
 cat > "$work/action/repo-action/call.sh" <<'SH'
 #!/usr/bin/env bash
+# mgmt-api waits for the branch to read as the commit this attempt pushed, so
+# the body must name it (hadoku_site#738).
+want="{\"branch\":\"bot/update-wolffm\",\"sha\":\"$(git rev-parse HEAD)\"}"
+[ "$REPO_ACTION_BODY" = "$want" ] || { echo "promote body $REPO_ACTION_BODY, want $want" >&2; exit 1; }
 echo promote >> "$PROMOTES"
 git push -q origin HEAD:refs/heads/main
 SH

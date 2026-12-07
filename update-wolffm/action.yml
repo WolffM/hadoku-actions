@@ -373,7 +373,6 @@ runs:
             process.exit(checked ? 0 : 1);
           '
         }
-        export REPO_ACTION_BODY="{\"branch\":\"$BOT_BRANCH\"}"
         for attempt in 1 2 3; do
           # Rebase BEFORE every push, the first included. A dispatch pins the
           # checkout to $default as it was when the event fired; if a commit
@@ -401,6 +400,10 @@ runs:
           fi
           # Retried on a refusal: GitHub refuses one now and then (issue #10).
           bash "$GITHUB_ACTION_PATH/../git-push/push.sh" -q --force origin "HEAD:refs/heads/$BOT_BRANCH"
+          # The sha just pushed: GitHub serves a new ref a moment after the
+          # push, and mgmt-api waits until the branch reads as THIS commit
+          # rather than refusing a 404 or promoting an older head (hadoku_site#738).
+          export REPO_ACTION_BODY="{\"branch\":\"$BOT_BRANCH\",\"sha\":\"$(git rev-parse HEAD)\"}"
           rc=0; bash "$GITHUB_ACTION_PATH/../repo-action/call.sh" || rc=$?
           if [ "$rc" -eq 0 ]; then
             git push -q origin --delete "$BOT_BRANCH" || echo "::warning::could not delete $BOT_BRANCH; the next run force-pushes it"
