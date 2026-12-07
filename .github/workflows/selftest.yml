@@ -125,6 +125,17 @@ jobs:
       - name: outcome and age cases, against the extracted shell
         run: bash .github/selftest/report-job-cases.sh
 
+      # The reporters' hosted-runner check reads RUNNER_ENVIRONMENT; the cases
+      # above set it by hand. This is the one place it is read from a real
+      # GitHub-hosted runner, so a rename on GitHub's side fails here.
+      - name: a hosted runner names itself github-hosted
+        run: |
+          if [ "${RUNNER_ENVIRONMENT:-}" != github-hosted ]; then
+            echo "::error::RUNNER_ENVIRONMENT is '${RUNNER_ENVIRONMENT:-}', not github-hosted: the reporters would send a key from this hosted runner"
+            exit 1
+          fi
+          echo "RUNNER_ENVIRONMENT=github-hosted, as the reporters' check expects"
+
   repo-action:
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -19,7 +19,7 @@
  * not a reason to lose its results. The warning is printed, never swallowed.
  */
 
-import { installHeaders } from '../report-tests/install-id.mjs';
+import { hostedKeyRefusal, installHeaders } from '../report-tests/install-id.mjs';
 
 const { ENDPOINT, SERVICE_KEY, APP, REF, HEAD_SHA, REPO, GH_TOKEN } = process.env;
 const API = process.env.GITHUB_API_URL || 'https://api.github.com';
@@ -69,6 +69,8 @@ async function main() {
 	if (!SERVICE_KEY || !ENDPOINT || !APP || !HEAD_SHA) {
 		return { ...EMPTY, note: 'no service key, store endpoint, app or head sha to look the last green run up with' };
 	}
+	const refused = hostedKeyRefusal(ENDPOINT);
+	if (refused) return { ...EMPTY, note: `the last green run was not looked up: ${refused}` };
 	const store = ENDPOINT.replace(/\/+(results\/*)?$/, '');
 	const q = new URLSearchParams({ app: APP, ...(REF ? { ref: REF } : {}) });
 	const { run } = await get(`${store}/runs/last-green?${q}`, { 'X-User-Key': SERVICE_KEY, ...installHeaders() });

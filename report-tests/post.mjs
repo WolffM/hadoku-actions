@@ -12,14 +12,16 @@
  *   RESPONSE     where to save the store's answer, for gate.mjs (its burn-in verdict)
  *
  * Advisory, like the reader: an unset key, a refusal or an unreachable store
- * is a `::warning::` and exit 0. The store upserts on (repo, suite, run,
+ * is a `::warning::` and exit 0. So is a GitHub-hosted runner, which never
+ * sends its key to hadoku.me (install-id.mjs, hostedKeyRefusal): such a repo
+ * relays the document instead (`relay: 'true'`). The store upserts on (repo, suite, run,
  * attempt), so the one retry after a network error or a 5xx cannot count a
  * run twice.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { pathToFileURL } from 'node:url';
-import { installHeaders } from './install-id.mjs';
+import { hostedKeyRefusal, installHeaders } from './install-id.mjs';
 
 // Cloudflare refuses a bare runtime User-Agent on hadoku.me
 // (hadoku_site docs/operations/CLOUDFLARE_UA_BLOCK.md).
@@ -58,17 +60,24 @@ export async function postDocument({ doc, key, endpoint, fetchImpl = fetch, retr
 	return { ok: false, message: `the store refused or could not be reached (${last})` };
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-	const env = process.env;
+/** The step: read the document, post it unless this runner must not, save the answer. */
+export async function run(env = process.env, fetchImpl = fetch) {
 	let doc = null;
 	try {
 		doc = readFileSync(env.DOC, 'utf8');
 	} catch (err) {
 		console.log(`::warning title=report-tests::no document to post at ${env.DOC}: ${err.code ?? err.message}`);
 	}
-	if (doc !== null) {
-		const r = await postDocument({ doc, key: env.SERVICE_KEY, endpoint: env.ENDPOINT });
+	const refused = env.SERVICE_KEY ? hostedKeyRefusal(env.ENDPOINT, env) : null;
+	if (refused) {
+		console.log(
+			`::warning title=report-tests::the document was not posted: ${refused}. Set \`relay: 'true'\` and list the repo in hadoku_site scripts/admin/test-relay.json, or report from a self-hosted job.`
+		);
+	} else if (doc !== null) {
+		const r = await postDocument({ doc, key: env.SERVICE_KEY, endpoint: env.ENDPOINT, fetchImpl });
 		console.log(r.ok ? `report-tests: ${r.message}` : `::warning title=report-tests::${r.message}`);
 		if (r.ok && env.RESPONSE) writeFileSync(env.RESPONSE, r.body);
 	}
 }
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) await run();

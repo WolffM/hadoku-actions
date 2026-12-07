@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { resetInstallHeaders } from './install-id.mjs';
-import { postDocument, UA } from './post.mjs';
+import { postDocument, run, UA } from './post.mjs';
 
 // Never this machine's own id: every case reads a config dir of its own.
 process.env.XDG_CONFIG_HOME = mkdtempSync(join(tmpdir(), 'post-test-'));
@@ -98,4 +98,31 @@ test('an unreachable store is a message, not a throw', async () => {
 	const r = await postDocument({ doc: DOC, key: 'k', endpoint: s.url, retryDelayMs: 0 });
 	assert.equal(r.ok, false);
 	assert.match(r.message, /could not be reached/);
+});
+
+test('the step on a GitHub-hosted runner sends nothing to hadoku.me, and says why', async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'post-hosted-'));
+	const docPath = join(dir, 'doc.json');
+	writeFileSync(docPath, JSON.stringify(DOC));
+	const calls = [];
+	const fetchImpl = async (...args) => {
+		calls.push(args);
+		return new Response('{}', { status: 200 });
+	};
+	const logged = [];
+	const log = console.log;
+	console.log = (m) => logged.push(String(m));
+	try {
+		await run(
+			{ DOC: docPath, SERVICE_KEY: 'k', ENDPOINT: 'https://hadoku.me/health/api/tests/runs', RUNNER_ENVIRONMENT: 'github-hosted' },
+			fetchImpl
+		);
+		assert.equal(calls.length, 0);
+		assert.match(logged.join('\n'), /not posted: a GitHub-hosted runner sends no key.*relay: 'true'/);
+
+		await run({ DOC: docPath, SERVICE_KEY: 'k', ENDPOINT: 'https://hadoku.me/health/api/tests/runs', RUNNER_ENVIRONMENT: 'self-hosted' }, fetchImpl);
+		assert.equal(calls.length, 1, 'a self-hosted runner posts');
+	} finally {
+		console.log = log;
+	}
 });

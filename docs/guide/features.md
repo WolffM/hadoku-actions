@@ -23,6 +23,17 @@ nothing here creates it, so a hosted runner sends none. The id is never printed.
 `.github/selftest/install-id-cases.sh` runs every caller against a stand-in
 that records the headers.
 
+A hosted runner has no id, so the edge knows it only by its network, and it
+leaves from a new Azure /24 every job. The three reporters (report-job,
+report-tests, report-e2e) therefore send no key to hadoku.me from a
+GitHub-hosted runner (`RUNNER_ENVIRONMENT=github-hosted`): the SDK publish in
+hadoku-scraper ran its reporters there with the repo's key, and each publish
+read as that key used from a new network and paged the auth channel
+(hadoku-scraper#114). report-job and report-tests warn and post nothing;
+report-e2e records it as a post failure, as it does an unset key. A hosted
+job reports through `relay: 'true'` (report-tests) or from a self-hosted job
+that `needs` it, with `outcome: ${{ needs.<job>.result }}` (report-job).
+
 ## report-job
 
 [`report-job/action.yml`](../../report-job/action.yml) POSTs one job's outcome
@@ -191,7 +202,8 @@ the test step's own exit code already does that, and a new check starts quiet.
 
 A repo whose CI runs on GitHub-hosted runners, so that collaborators' code
 never runs on the fleet, can neither reach the store (Cloudflare challenges
-those runners) nor safely hold a key (a collaborator's branch could read it).
+those runners) nor safely hold a key (a collaborator's branch could read it),
+and a hosted job sends no key to hadoku.me anyway (see the top of this page).
 With `relay: 'true'` the document is uploaded as the artifact
 `report-tests-<suite>` instead, and the hub, which already reads that repo's
 runs to deploy it, posts it with the run's identity taken from GitHub's own

@@ -210,9 +210,22 @@ runs:
         # moved to its own user, admin's old /tmp/report-job.json turned every
         # green job red with "Permission denied". A per-POST suffix because one
         # call now writes several bodies.
+        # NO KEY LEAVES A GITHUB-HOSTED RUNNER. It carries no install id, so
+        # the edge knows it only by its network, and it leaves from a new Azure
+        # /24 every job: each post read as the repo's key used from a new
+        # network and paged the auth channel (hadoku-scraper#114, three SDK
+        # publishes). Checked per POST, not up front, so everything after the
+        # first post (the extra-jobs checks) still refuses bad input there.
+        hosted=
+        [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && hosted=1
+
         posted=0
         post() {
           local name=$1 st=$2 dur=$3 why=$4 body slug hdr code
+          if [ -n "$hosted" ]; then
+            echo "::warning::$name=$st not reported: a GitHub-hosted runner sends no key to hadoku.me (it leaves from a new network every job, and the edge pages the auth channel for a key used from one). Report it from a self-hosted job that needs this one, with outcome set to needs.<job>.result."
+            return 0
+          fi
           posted=$((posted + 1))
           body="${RUNNER_TEMP:-$(mktemp -d)}/report-job-$$-$posted.json"
           slug=$(printf '%s' "$name" | tr -c 'A-Za-z0-9' '-' | sed 's/-\{2,\}/-/g; s/^-//; s/-$//')
@@ -227,11 +240,12 @@ runs:
           # 38 minutes until its timeout-minutes killed it, and the run read as
           # cancelled (hadoku-actions#4).
           #
-          # A GitHub-HOSTED runner never gets through: hadoku.me's Bot Fight Mode
-          # answers every request from those IPs with a challenge page (403,
-          # `cf-mitigated: challenge`) before any worker runs. Every npmjs job
-          # reported into that wall from day one and read as a generic warning,
-          # so nobody knew its failures could not page. Say which wall it is.
+          # A challenge page (403, `cf-mitigated: challenge`) is hadoku.me's Bot
+          # Fight Mode refusing the caller before any worker runs. It is what
+          # GitHub-hosted runners met when they still posted (every npmjs job
+          # reported into that wall and read as a generic warning, so nobody
+          # knew its failures could not page), though not every hosted address
+          # is challenged. Say which wall it is.
           hdr="${body%.json}.headers"
           code=$(curl -sS --connect-timeout 10 --max-time 30 -o /dev/null -D "$hdr" -w '%{http_code}' \
             -X POST https://hadoku.me/health/api/jobs \

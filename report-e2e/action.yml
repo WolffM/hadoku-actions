@@ -250,6 +250,17 @@ runs:
           exit 0
         fi
 
+        # No key leaves a GitHub-hosted runner for hadoku.me: it leaves from a
+        # new network every job, and the edge pages the auth channel for a key
+        # used from one (report-tests/install-id.mjs, hostedKeyRefusal).
+        endpoint_host=${ENDPOINT#*://}; endpoint_host=${endpoint_host%%[/:?]*}
+        if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && { [ "$endpoint_host" = hadoku.me ] || [[ $endpoint_host == *.hadoku.me ]]; }; then
+          echo "::error::${APP} e2e results not reported: a GitHub-hosted runner sends no key to hadoku.me (WolffM/hadoku-scraper#114). Run the suite on a self-hosted runner."
+          post_failures='["GitHub-hosted runner: no key is sent to hadoku.me — nothing could be reported"]'
+          write_post_failures
+          exit 0
+        fi
+
         parsed="$RUNNER_TEMP/report-e2e-parsed.json"
         rows_count=$(node -e "console.log(JSON.parse(require('node:fs').readFileSync(process.argv[1],'utf8')).rows.length)" "$parsed")
         if [ "$rows_count" -eq 0 ]; then

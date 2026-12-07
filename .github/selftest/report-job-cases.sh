@@ -97,6 +97,13 @@ run 'non-numeric timeout'                  1 unreported '' -- TIMEOUT_MINUTES=60
 run 'zero timeout'                         1 unreported '' -- TIMEOUT_MINUTES=0 STARTED_AT=$((now - 30))
 run 'leading-zero timeout (octal in $(( )))' 1 unreported '' -- TIMEOUT_MINUTES=08 STARTED_AT=$((now - 30))
 
+# A GitHub-hosted runner sends no key to hadoku.me (hadoku-scraper#114): the
+# edge pages for a key from a new network, and such a runner is on a new one
+# every job. Silent, never a failure; a self-hosted runner posts as before.
+run 'hosted runner posts nothing'          0 unreported '' -- RUNNER_ENVIRONMENT=github-hosted STARTED_AT=$((now - 30))
+run 'hosted runner, failure, posts nothing' 0 unreported '' -- RUNNER_ENVIRONMENT=github-hosted OUTCOME=failure STARTED_AT=$((now - 30))
+run 'self-hosted runner posts'             0 succeeded '' -- RUNNER_ENVIRONMENT=self-hosted STARTED_AT=$((now - 30))
+
 # An unanswered POST must not hold the caller's job (hadoku-actions#4), so the
 # curl is bounded on the connect and on the whole transfer.
 run 'success, read for the curl bounds'    0 succeeded '' -- STARTED_AT=$((now - 30))
@@ -189,6 +196,13 @@ batch 'a start time on an entry is refused' 1 '[{"n":"selftest:batch","s":"succe
 # A caller error message survives to the row.
 run 'an entry carries its own error' 0 failed 'migrations refused' -- \
   EXTRA_JOBS='[{"name":"e:five","outcome":"failure","error":"migrations refused"}]'
+
+# The hosted check sits in post(), so input checks that run after the first
+# post still refuse bad input on a hosted runner.
+batch 'hosted: a malformed entry is still refused' 1 '[]' \
+  'extra-jobs[0].name must be "worker:job"' -- RUNNER_ENVIRONMENT=github-hosted EXTRA_JOBS='[{"name":"nocolon","outcome":"success"}]'
+batch 'hosted: no entry posts either' 0 '[]' \
+  'h:eight=succeeded not reported' -- RUNNER_ENVIRONMENT=github-hosted EXTRA_JOBS='[{"name":"h:eight","outcome":"success"}]'
 
 # Malformed input is REFUSED, never skipped — an entry silently dropped is the
 # silence this action exists to end. Each case stops before any entry posts.

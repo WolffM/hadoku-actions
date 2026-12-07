@@ -24,7 +24,7 @@
  */
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
-import { installHeaders } from '../report-tests/install-id.mjs';
+import { hostedKeyRefusal, installHeaders } from '../report-tests/install-id.mjs';
 
 const env = process.env;
 const UA = 'Mozilla/5.0 (compatible; hadoku-report-e2e)';
@@ -193,7 +193,8 @@ function summary() {
 printLog();
 summary();
 if (env.POST !== 'false') {
-	const failure = env.SERVICE_KEY ? await postRun(runRecord()) : null;
+	const refused = env.SERVICE_KEY ? hostedKeyRefusal(env.ENDPOINT, env) : null;
+	const failure = refused ? `run record not posted: ${refused}` : env.SERVICE_KEY ? await postRun(runRecord()) : null;
 	if (failure) {
 		console.log(`::error::${msg(failure)}`);
 		const prior = readJson(env.POST_FAILURES, []);

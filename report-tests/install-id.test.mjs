@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { installHeaders, resetInstallHeaders } from './install-id.mjs';
+import { hostedKeyRefusal, installHeaders, resetInstallHeaders } from './install-id.mjs';
 
 const ID = '0123456789abcdef0123456789abcdef';
 
@@ -51,4 +51,20 @@ test('read once per process: a later change is not seen until reset', () => {
 	assert.deepEqual(installHeaders(), { 'X-Hadoku-Install': ID });
 	resetInstallHeaders();
 	assert.deepEqual(installHeaders(), {});
+});
+
+test('a GitHub-hosted runner sends no key to hadoku.me or a subdomain', () => {
+	const hosted = { RUNNER_ENVIRONMENT: 'github-hosted' };
+	for (const url of ['https://hadoku.me/health/api/tests/runs', 'https://mgmt.hadoku.me/x', 'https://HADOKU.ME/']) {
+		assert.match(hostedKeyRefusal(url, hosted), /GitHub-hosted runner sends no key/, url);
+	}
+});
+
+test('a hosted runner may post anywhere else, and a self-hosted one anywhere', () => {
+	const hosted = { RUNNER_ENVIRONMENT: 'github-hosted' };
+	for (const url of ['http://127.0.0.1:5300/', 'https://nothadoku.me/', 'https://hadoku.me.example.com/', 'not a url', undefined]) {
+		assert.equal(hostedKeyRefusal(url, hosted), null, String(url));
+	}
+	assert.equal(hostedKeyRefusal('https://hadoku.me/', { RUNNER_ENVIRONMENT: 'self-hosted' }), null);
+	assert.equal(hostedKeyRefusal('https://hadoku.me/', {}), null);
 });
