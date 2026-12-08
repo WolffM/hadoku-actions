@@ -47,6 +47,7 @@ case_() {
   local name=$1 want_rc=$2 at=$3 fixture=$4 rc=0
   if [ -n "$fixture" ]; then printf '%s' "$fixture" > "$work/fixture"; else rm -f "$work/fixture"; fi
   (cd "$work/repo" && env PATH="$work/bin:$PATH" FIXTURE="$work/fixture" RESOLVED_AT="$at" ARGS="${ARGS:-}" \
+    GITHUB_ACTION_PATH="$root/update-wolffm" \
     bash -e -o pipefail "$work/body.sh") > "$work/log" 2>&1 || rc=$?
   if [ "$rc" != "$want_rc" ]; then
     echo "FAIL $name: exit=$rc (wanted $want_rc)"
@@ -98,6 +99,56 @@ else
 fi
 ARGS='' case_ 'an @hadoku alias behind npmjs latest'  1 "$resolved" \
   "{\"version\":\"5.13.30\",\"time\":{\"5.13.29\":\"$old\",\"5.13.30\":\"$prev\"}}"
+
+# "On" a version is what the LOCKFILE resolves: a published package keeps its
+# floor through a bump (keep-floors.mjs), so `^5.12.19` resolving the latest
+# is at latest, and the same range resolving an older one is stale.
+# lock <resolved version, as the lockfile writes it>
+lock() {
+  cat > "$work/repo/pnpm-lock.yaml" <<YAML
+lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    dependencies:
+      '@wolffm/themes':
+        specifier: $2
+        version: $1
+YAML
+}
+cat > "$work/repo/package.json" <<'JSON'
+{ "name": "selftest", "dependencies": { "@wolffm/themes": "^5.12.19" } }
+JSON
+lock '5.12.21(react@19.2.0)' '^5.12.19'
+case_ 'a kept floor whose lockfile resolves latest'    0 "$resolved" \
+  "{\"version\":\"5.12.21\",\"time\":{\"5.12.19\":\"$old\",\"5.12.21\":\"$prev\"}}"
+lock '5.12.20(react@19.2.0)' '^5.12.19'
+case_ 'a kept floor whose lockfile is a release behind' 1 "$resolved" \
+  "{\"version\":\"5.12.21\",\"time\":{\"5.12.20\":\"$old\",\"5.12.21\":\"$prev\"}}"
+case_ 'a lockfile behind only a mid-run release'       0 "$resolved" \
+  "{\"version\":\"5.12.21\",\"time\":{\"5.12.20\":\"$prev\",\"5.12.21\":\"$mid\"}}"
+# The range names the latest and the lockfile does not resolve it: the
+# manifest was edited by hand and never installed.
+cat > "$work/repo/package.json" <<'JSON'
+{ "name": "selftest", "dependencies": { "@wolffm/themes": "^5.12.21" } }
+JSON
+case_ 'the range names latest, the lockfile does not'  1 "$resolved" \
+  "{\"version\":\"5.12.21\",\"time\":{\"5.12.20\":\"$old\",\"5.12.21\":\"$prev\"}}"
+cat > "$work/repo/package.json" <<'JSON'
+{ "name": "selftest", "dependencies": { "@wolffm/themes": "npm:@hadoku/themes@^5.12.19" } }
+JSON
+lock "'@hadoku/themes@5.12.21(react@19.2.0)'" 'npm:@hadoku/themes@^5.12.19'
+case_ 'an aliased kept floor whose lockfile resolves latest' 0 "$resolved" \
+  "{\"version\":\"5.12.21\",\"time\":{\"5.12.19\":\"$old\",\"5.12.21\":\"$prev\"}}"
+# A manifest the lockfile does not list as an importer is judged by its range.
+mkdir -p "$work/repo/fixtures/app"
+cat > "$work/repo/fixtures/app/package.json" <<'JSON'
+{ "name": "fixture", "dependencies": { "@wolffm/themes": "^5.12.19" } }
+JSON
+git -C "$work/repo" add fixtures/app/package.json
+case_ 'a manifest outside the workspace is judged by its range' 1 "$resolved" \
+  "{\"version\":\"5.12.21\",\"time\":{\"5.12.19\":\"$old\",\"5.12.21\":\"$prev\"}}"
 
 if [ "$fails" -gt 0 ]; then
   echo "::error::$fails update-wolffm assert case(s) failed"

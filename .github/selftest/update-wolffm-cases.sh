@@ -25,6 +25,8 @@ open(sys.argv[2], "w").write(body)
 PY
 
 mkdir -p "$work/action/update-wolffm" "$work/action/repo-action" "$work/action/git-push"
+# The real already-on.mjs and the lockfile reader it imports.
+cp "$root/update-wolffm/"*.mjs "$work/action/update-wolffm/"
 # The real push retry, not a stand-in: the push-refused cases below test it.
 cp "$root/git-push/push.sh" "$work/action/git-push/push.sh"
 cat > "$work/action/repo-action/call.sh" <<'SH'
@@ -46,26 +48,42 @@ chmod +x "$work/bin/sleep"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 fails=0
 
-# state <dir> <task-ui-components> <themes> <themes integrity>
+# state <dir> <task-ui-components> <themes> <themes integrity> [<floors: task-ui-components> <themes>]
+# The versions are what the lockfile resolves. The manifest's ranges name the
+# same versions unless floors are given, which is a bump that kept them
+# (keep-floors.mjs): then only the lockfile differs between two states.
 state() {
+  local tuc_floor=${5:-$2} themes_floor=${6:-$3}
   cat > "$1/package.json" <<JSON
 {
   "name": "selftest",
   "devDependencies": {
-    "@wolffm/task-ui-components": "^$2",
-    "@wolffm/themes": "^$3"
+    "@wolffm/task-ui-components": "^$tuc_floor",
+    "@wolffm/themes": "^$themes_floor"
   }
 }
 JSON
   cat > "$1/pnpm-lock.yaml" <<YAML
 lockfileVersion: '9.0'
+
 importers:
+
   .:
     devDependencies:
-      '@wolffm/task-ui-components': $2
-      '@wolffm/themes': $3
+      '@wolffm/task-ui-components':
+        specifier: ^$tuc_floor
+        version: $2
+      '@wolffm/themes':
+        specifier: ^$themes_floor
+        version: $3
+
 packages:
-  themes: $4
+
+  '@wolffm/task-ui-components@$2':
+    resolution: {integrity: sha512-tuc}
+
+  '@wolffm/themes@$3':
+    resolution: {integrity: sha512-$4}
 YAML
 }
 
@@ -148,6 +166,13 @@ case_ 'main already moved PAST the bump'               0 false 0 4.20.7 5.13.0 l
 # main carries only part of the bump: task-ui-components is still older there.
 case_ 'main carries part of the bump: a real conflict' 1 ''    0 4.20.5 5.12.19 landed -- 4.20.6 5.12.19 new
 case_ 'main moved elsewhere, lockfile-only bump'       1 ''    0 4.20.5 5.12.18 other  -- 4.20.5 5.12.18 new
+# A bump that kept its floors commits the lockfile alone (2026-12-08): the
+# same four answers, read from the lockfile's own versions.
+F='4.20.5 5.12.18'
+case_ 'a lockfile-only bump is promoted'               0 true  1 none                          -- 4.20.6 5.12.19 new $F
+case_ 're-run after a landed lockfile-only bump'       0 false 0 4.20.6 5.12.19 landed $F     -- 4.20.6 5.12.19 new $F
+case_ 'main moved PAST a lockfile-only bump'           0 false 0 4.20.7 5.13.0 later $F       -- 4.20.6 5.12.19 new $F
+case_ 'main carries part of a lockfile-only bump'      1 ''    0 4.20.5 5.12.19 landed $F     -- 4.20.6 5.12.19 new $F
 # hadoku-actions#10: a server-side refusal of the bot-branch push is retried.
 reject_bot_pushes 1
 case_ 'bot push refused once, then accepted'           0 true  1 none                  -- 4.20.6 5.12.19 new

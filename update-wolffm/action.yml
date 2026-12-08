@@ -1,8 +1,9 @@
 name: Update @wolffm packages
 description: >-
-  Bump every @wolffm/* dependency to latest, push the result to a bot/* branch
-  with the job's own GITHUB_TOKEN, and ask mgmt-api to fast-forward the default
-  branch onto it. One copy for the twenty update-wolffm.yml files that had
+  Bump every @wolffm/* dependency to latest (the lockfile, and a manifest only
+  where an exact pin or a new major needs it), push the result to a bot/*
+  branch with the job's own GITHUB_TOKEN, and ask mgmt-api to fast-forward the
+  default branch onto it. One copy for the twenty update-wolffm.yml files that had
   drifted twenty ways, and the end of HADOKU_SITE_TOKEN in them.
 
 # THE CALLER MUST:
@@ -124,6 +125,13 @@ runs:
         GITHUB_TOKEN: ${{ github.token }}
       run: node "$GITHUB_ACTION_PATH/resolve-targets.mjs"
 
+    # The manifests as they are before the update, so the floors step below can
+    # tell what the update rewrote (keep-floors.mjs has the why).
+    - name: Remember every manifest as it is
+      if: steps.mirror.outputs.deferred != 'true'
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/keep-floors.mjs" snapshot "$RUNNER_TEMP/update-wolffm-manifests.json"
+
     - id: update
       name: Update @wolffm/* to the resolved targets (majors included)
       if: steps.mirror.outputs.deferred != 'true'
@@ -210,11 +218,30 @@ runs:
           (cd "$WORKDIR" && pnpm --config.store-dir="$RUNNER_TOOL_CACHE/pnpm-store" install --lockfile-only)
         fi
 
-    # A release published WHILE this job ran is not drift: its publish
-    # dispatched its own run, which bumps it. Failing on it paged @here three
-    # times for one burst on 2026-10-23 (#1). It is forgiven only when nothing
-    # newer than the declared version existed before the update resolved, and
-    # the publish times come from the registry; anything missing is stale.
+    # A bump moves the lockfile, and a manifest only where it must. In a
+    # package that is itself published, a `^` or `~` range on @wolffm/* that
+    # the update only ratcheted (`^5.14.24` -> `^5.14.25`) goes back to what it
+    # was: the moved floor changed the package's own manifest, so its next
+    # publish could never be called equal to the registry's and republished
+    # with nothing else changed, bumping every consumer in turn (54 of
+    # watchparty's 74 bumps in the week to 2026-12-08, hadoku_site#623).
+    # Exact pins, devDependencies, private manifests and a new major keep what
+    # the update wrote. The relock keeps the new resolution under the old
+    # specifier, so the lockfile alone carries the bump.
+    - name: Keep a published package's floors (the lockfile carries the bump)
+      if: steps.mirror.outputs.deferred != 'true'
+      shell: bash
+      env:
+        NODE_AUTH_TOKEN: ${{ steps.pnpm.outputs.npm-token }}
+        WORKDIR: ${{ inputs.working-directory }}
+      run: |
+        set -euo pipefail
+        kept=$(node "$GITHUB_ACTION_PATH/keep-floors.mjs" restore "$RUNNER_TEMP/update-wolffm-manifests.json")
+        if [ "$kept" -gt 0 ]; then
+          (cd "$WORKDIR" && pnpm --config.store-dir="$RUNNER_TOOL_CACHE/pnpm-store" install --lockfile-only)
+        fi
+
+    # What "at latest" means, and what is forgiven: assert-latest.mjs.
     - id: assert
       name: Assert every @wolffm dependency is at latest
       if: steps.mirror.outputs.deferred != 'true'
@@ -223,78 +250,7 @@ runs:
         NODE_AUTH_TOKEN: ${{ steps.pnpm.outputs.npm-token }}
         # When "latest" was read: the mirror step, once, before any waiting.
         RESOLVED_AT: ${{ steps.mirror.outputs.resolved-at }}
-      run: |
-          node -e '
-            const {execSync}=require("child_process"), fs=require("fs");
-            const seen=new Set(); const stale=[]; const unchecked=[]; const midRun=[];
-            // Registry metadata lags a publish by seconds, so a release that
-            // landed just before the update may not have been seen by it. It
-            // dispatched its own run all the same. No timestamp forgives nothing.
-            const forgiveAfter=/^\d+$/.test(process.env.RESOLVED_AT||"") ? Number(process.env.RESOLVED_AT)*1000 - 120*1000 : NaN;
-            const semver=v=>(String(v).match(/^(\d+)\.(\d+)\.(\d+)$/)||[]).slice(1).map(Number);
-            const newer=(a,b)=>{ const x=semver(a), y=semver(b); if (x.length!==3 || y.length!==3) return false; for (let i=0;i<3;i++) if (x[i]!==y[i]) return x[i]>y[i]; return false; };
-            const manifests=execSync("git ls-files \"*package.json\"").toString().trim().split("\n");
-            for (const m of manifests) {
-              if (!m || m.includes("node_modules")) continue;
-              let pkg; try { pkg=JSON.parse(fs.readFileSync(m,"utf8")); } catch { continue; }
-              for (const field of ["dependencies","devDependencies"]) {
-                for (const [name,range] of Object.entries(pkg[field]||{})) {
-                  if (!name.startsWith("@wolffm/")) continue;
-                  // workspace: and * are not version claims — nothing to compare.
-                  const r=String(range);
-                  if (r.startsWith("workspace:") || r==="*") continue;
-                  // Key by FIELD too, not just name+manifest: a package can sit in
-                  // BOTH dependencies and devDependencies of one file with DIFFERENT
-                  // ranges, and deduping by name alone checked whichever came first
-                  // and silently skipped the stale one.
-                  const key=name+"@"+m+"#"+field; if (seen.has(key)) continue; seen.add(key);
-                  // An @hadoku/* alias resolves from npmjs, which lags GitHub
-                  // Packages by minutes: judged against GitHub Packages it read as
-                  // stale while npmjs did not have the newer release yet
-                  // (cardtable, 2026-11-03 and 11-05). Read where it resolves.
-                  const alias=r.match(/^npm:(@hadoku\/[^@]+)@/);
-                  const [spec,registry]=alias ? [alias[1],"https://registry.npmjs.org"] : [name,"https://npm.pkg.github.com"];
-                  let latest, times; try {
-                    const info=JSON.parse(execSync(`npm view ${spec} version time --json --registry=${registry}`,{stdio:["ignore","pipe","ignore"]}).toString());
-                    latest=info.version; times=info.time||{};
-                  } catch {
-                    // NOT `continue`. An unreachable registry is indistinguishable
-                    // from "at latest" if it is skipped, so a 401 here used to make
-                    // the whole step report success while checking nothing — which
-                    // is exactly what it happened to do wherever the .npmrc was not
-                    // in this step working directory.
-                    unchecked.push(`${name} in ${m}: could not read the registry`);
-                    continue;
-                  }
-                  const declared=(r.match(/(\d+\.\d+\.\d+)/)||[])[1];
-                  if (declared && latest && declared!==latest) {
-                    const publishedMidRun=Date.parse(times[latest]) >= forgiveAfter;
-                    const missedBefore=Object.keys(times).filter(v => newer(v,declared) && !(Date.parse(times[v]) >= forgiveAfter));
-                    if (publishedMidRun && !missedBefore.length) {
-                      midRun.push(`${name} in ${m}: declares ${r}, ${latest} was published at ${times[latest]}, after this run resolved; its own dispatch bumps it`);
-                    } else {
-                      stale.push(`${name} in ${m}: declares ${r}, latest is ${latest}`);
-                    }
-                  }
-                }
-              }
-            }
-            for (const s of midRun) console.log(`::notice::${s}`);
-            if (unchecked.length) {
-              for (const u of unchecked) console.log(`::error::${u}`);
-              console.error(`\n${unchecked.length} @wolffm package(s) could not be checked at all.`);
-              console.error("Usually the .npmrc is not in this step working directory.");
-              process.exit(1);
-            }
-            if (stale.length) {
-              for (const s of stale) console.log(`::error::${s}`);
-              console.error(`\n${stale.length} @wolffm dependency/ies are not at latest.`);
-              console.error("Every @wolffm package must track the newest version, majors included.");
-              console.error("If a major needs code changes, make them — do not pin back.");
-              process.exit(1);
-            }
-            console.log("All @wolffm dependencies are at latest.");
-          '
+      run: node "$GITHUB_ACTION_PATH/assert-latest.mjs"
 
     - name: Post-update
       if: steps.mirror.outputs.deferred != 'true' && inputs.post-update != ''
@@ -342,37 +298,10 @@ runs:
         # checkout and would run a repo's dev hooks inside CI.
         bot=(-c core.hooksPath=/dev/null -c user.name="github-actions[bot]" -c user.email="github-actions[bot]@users.noreply.github.com")
         git "${bot[@]}" commit -q -m "chore: auto-update @wolffm/* to latest"
-        # A re-run of a run whose promote LANDED (2026-10-28: only its
-        # report-job step had failed) replays the bump from the dispatch's
-        # stale checkout and conflicts with its own commit, paging @here for
-        # nothing. Succeeds when every versioned @wolffm/* range the bot
-        # commit declares is declared at that version or newer by the same
-        # manifest on $1. No manifest in the commit, or any range missing or
-        # older there, is a real conflict.
-        bump_already_on() {
-          git diff --name-only HEAD~1 HEAD -- '*package.json' | BASE="$1" node -e '
-            const {execFileSync}=require("child_process");
-            const files=require("fs").readFileSync(0,"utf8").split("\n").filter(Boolean);
-            const show=(rev,f)=>{ try { return JSON.parse(execFileSync("git",["show",rev+":"+f],{stdio:["ignore","pipe","ignore"]})); } catch { return null; } };
-            const ver=r=>(String(r).match(/(\d+)\.(\d+)\.(\d+)/)||[]).slice(1).map(Number);
-            const atLeast=(have,want)=>{ for (let i=0;i<3;i++) if (have[i]!==want[i]) return have[i]>want[i]; return true; };
-            let checked=0;
-            for (const f of files) {
-              const mine=show("HEAD",f), base=show(process.env.BASE,f);
-              if (!mine || !base) process.exit(1);
-              for (const field of ["dependencies","devDependencies"]) {
-                for (const [name,range] of Object.entries(mine[field]||{})) {
-                  if (!name.startsWith("@wolffm/")) continue;
-                  const want=ver(range); if (want.length!==3) continue;
-                  const have=ver((base[field]||{})[name]||"");
-                  if (have.length!==3 || !atLeast(have,want)) process.exit(1);
-                  checked++;
-                }
-              }
-            }
-            process.exit(checked ? 0 : 1);
-          '
-        }
+        # A re-run of a run whose promote LANDED replays the bump from the
+        # dispatch's stale checkout and conflicts with its own commit:
+        # already-on.mjs says whether $1 carries it already.
+        bump_already_on() { node "$GITHUB_ACTION_PATH/already-on.mjs" "$1"; }
         for attempt in 1 2 3; do
           # Rebase BEFORE every push, the first included. A dispatch pins the
           # checkout to $default as it was when the event fired; if a commit

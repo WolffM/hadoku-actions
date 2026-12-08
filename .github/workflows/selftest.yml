@@ -320,6 +320,36 @@ jobs:
       - name: npmjs mirror wait cases, against the extracted shell
         run: bash .github/selftest/update-wolffm-mirror-cases.sh
 
+  # A bump moves the lockfile and leaves a published package's `^` floor alone
+  # (hadoku_site#623): which ranges go back and which must still move, the
+  # lockfile reader the assert and the re-run check now ask, and the one thing
+  # taken on trust, against the REAL pnpm: that a relock under the old floor
+  # keeps the new resolution.
+  update-wolffm-floors:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./setup-pnpm
+        with:
+          npm-token: not-a-real-token
+      - name: keep-floors and lockfile reader cases
+        run: |
+          mkdir -p reports
+          node --test --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=junit --test-reporter-destination=reports/update-wolffm-floors.xml \
+            update-wolffm/keep-floors.test.mjs
+      # Through the released v1, not ./report-tests: see next-version's job.
+      - name: Report the tests
+        if: always()
+        uses: WolffM/hadoku-actions/report-tests@v1
+        with:
+          suite: update-wolffm-floors
+          relay: 'true'
+          reports: node-test reports/update-wolffm-floors.xml
+      - name: a kept floor keeps the new resolution, on the real pnpm
+        run: bash .github/selftest/update-wolffm-floors-real.sh
+
   report-e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 8

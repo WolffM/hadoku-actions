@@ -26,10 +26,9 @@ that records the headers.
 A hosted runner has no id, so the edge knows it only by its network, and it
 leaves from a new Azure /24 every job. The three reporters (report-job,
 report-tests, report-e2e) therefore send no key to hadoku.me from a
-GitHub-hosted runner (`RUNNER_ENVIRONMENT=github-hosted`): the SDK publish in
-hadoku-scraper ran its reporters there with the repo's key, and each publish
-read as that key used from a new network and paged the auth channel
-(hadoku-scraper#114). report-job and report-tests warn and post nothing;
+GitHub-hosted runner (`RUNNER_ENVIRONMENT=github-hosted`): one repo's SDK
+publish ran its reporters there with the repo's key, and each publish read as
+that key used from a new network and paged the auth channel. report-job and report-tests warn and post nothing;
 report-e2e records it as a post failure, as it does an unset key. A hosted
 job reports through `relay: 'true'` (report-tests) or from a self-hosted job
 that `needs` it, with `outcome: ${{ needs.<job>.result }}` (report-job).
@@ -357,7 +356,20 @@ Packages' latest, and runs `pnpm update -r` with those pinned versions (via
 `setup-pnpm`). It then restores any in-repo
 workspace package the update rewrote away from `workspace:*`, and asserts
 every `@wolffm/*` dependency across the workspace is now at the registry's
-latest (majors included — "pin back" is not an option it offers). It then
+latest (majors included — "pin back" is not an option it offers). "At" is
+what the lockfile resolves, because a bump moves the lockfile and a manifest
+only where it must (2026-12-08). `pnpm update` rewrites every `^5.14.24` to
+`^5.14.25`; in a package that is itself published, that moved floor changed
+the package's own manifest, so its next publish could never be called equal
+to the registry's and it republished with nothing else changed, bumping every
+consumer in turn. That was the largest single cause of the fleet's bump
+traffic in the week to 2026-12-08: 54 of one consumer's 74 bumps.
+`keep-floors.mjs` puts such a range back: a `^` or `~` range on `@wolffm/*`,
+in `dependencies`, `peerDependencies` or `optionalDependencies` of a manifest
+that is not `private`, that the update only ratcheted to a version the old
+range already admits. A relock then keeps the new resolution under the old
+specifier. Exact pins, `devDependencies`, private manifests and a new major
+keep what pnpm wrote. It then
 commits the result to a `bot/*` branch with the job's own `GITHUB_TOKEN`,
 and promotes that branch through `repo-action`. A caller can inject its own `post-update` and `verify`
 shell before anything is pushed, for a repo that needs to do more than bump a
@@ -384,7 +396,9 @@ ends on its own. A release
 published *while* this job is running is
 forgiven rather than flagged as drift, as long as nothing older was missed
 (issue #1). A re-run of a promote that already landed is recognised and
-ends cleanly rather than conflicting with its own prior commit (issue #3).
+ends cleanly rather than conflicting with its own prior commit (issue #3),
+from the manifests it changed and from the `@wolffm/*` versions its lockfile
+moved, since a bump that kept its floors commits the lockfile alone.
 The bot-branch push goes through `git-push`'s retry (below), because GitHub
 refused it twice in 777 runs for reasons of its own (issue #10).
 
@@ -397,7 +411,10 @@ relies on the caller listening for `wolffm_published`. With the fleet's
 it: that is the hand-off, not a failure. The caller must check out
 with the default `GITHUB_TOKEN` (no `token:` override) and grant `contents:
 write` — that token can push the bot
-branch but, deliberately, not the protected default branch directly.
+branch but, deliberately, not the protected default branch directly. A
+kept floor means a consumer may resolve an older version than the publisher
+built against, anywhere inside the range; a floor moves when code needs the
+newer API, and a person moves it.
 
 ## git-push
 
