@@ -1,0 +1,36 @@
+name: Deploy decide, record
+description: >-
+  Record the commit a deploy was just asked for, as the `<record>-<sha>`
+  artifact the next run's deploy-decide compares against. Run it only after
+  the deploy request succeeded.
+
+# An artifact, not a variable or a tag: it needs no token beyond the job's own,
+# it is scoped to the run that made it, and the next run reads it back without
+# downloading a log. It expires after 30 days; a workflow that has not deployed
+# for that long finds no record and deploys, which is the safe answer.
+
+inputs:
+  sha:
+    description: The commit the deploy was asked for (deploy-decide's `sha` output).
+    required: true
+  record:
+    description: The record's name, as given to deploy-decide. Default 'dispatched'.
+    required: false
+    default: dispatched
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        RECORD_SHA: ${{ inputs.sha }}
+      run: |
+        [[ "$RECORD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::deploy-decide/record: sha must be a full commit, got '$RECORD_SHA'"; exit 1; }
+        mkdir -p "$RUNNER_TEMP/deploy-decide"
+        echo "$RECORD_SHA" > "$RUNNER_TEMP/deploy-decide/dispatched.txt"
+    - uses: actions/upload-artifact@v6
+      with:
+        name: ${{ inputs.record }}-${{ inputs.sha }}
+        path: ${{ runner.temp }}/deploy-decide/dispatched.txt
+        retention-days: 30
+        overwrite: true

@@ -1,0 +1,97 @@
+name: Deploy decide
+description: >-
+  Should this run deploy, and which commit? Only the commit CI passed
+  (workflow_run.head_sha, never github.sha), and only when something servable
+  changed since the last deploy this workflow asked for. A workflow_dispatch
+  deploys with no gate.
+
+# THE CALLER:
+#   - triggers on `workflow_run` of its CI workflow (types: [completed],
+#     branches: [main]) and `workflow_dispatch`, never on `push`;
+#   - grants the job `actions: read` and `contents: read` (this reads the
+#     workflow's own runs and artifacts, and the compare API);
+#   - sends `outputs.sha` in the deploy it asks for, and after that succeeded
+#     runs `WolffM/hadoku-actions/deploy-decide/record@v1` with the same sha,
+#     which is what the NEXT run compares against;
+#   - keeps a run that cannot deploy out of the deploy's concurrency group. A
+#     red CI's run skips every job, and in a shared group it takes the pending
+#     slot from a green run waiting for a runner (cardtable, 2026-10-21):
+#       concurrency:
+#         group: ${{ (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success') && 'deploy-<service>' || format('deploy-<service>-skip-{0}', github.run_id) }}
+#         cancel-in-progress: false
+#
+# The rules and the incidents behind them are in decide.mjs. The fleet standard
+# this implements is hadoku_site docs/operations/CI_STANDARD.md.
+
+inputs:
+  ignore:
+    description: >-
+      Newline-separated globs of paths that are never served: a change made
+      only of these deploys nothing. `**` crosses directories, `*` does not.
+    required: false
+    default: |
+      docs/**
+      **/*.md
+      .claude/**
+      .github/**
+  paths:
+    description: >-
+      Newline-separated globs. When set, ONLY a change under one of them can
+      deploy (for a repo that serves one directory of many). `ignore` still
+      applies inside them. Default: every path.
+    required: false
+    default: ''
+  record:
+    description: >-
+      The record's name: the artifact is `<record>-<sha>`. One workflow that
+      deploys two services keeps one record each. Must match the `record`
+      given to deploy-decide/record.
+    required: false
+    default: dispatched
+  workflow:
+    description: This workflow's file name. Default, the running workflow's own.
+    required: false
+    default: ''
+  token:
+    description: Reads this repo's runs, artifacts and compare. Default github.token.
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  deploy:
+    description: "'true' when this run should deploy `sha`."
+    value: ${{ steps.decide.outputs.deploy }}
+  sha:
+    description: >-
+      The commit to deploy: the CI run's head_sha, or github.sha on a dispatch
+      or a push. Send it in the deploy request, never github.sha.
+    value: ${{ steps.decide.outputs.sha }}
+  last:
+    description: The commit this workflow last recorded a deploy for, or empty.
+    value: ${{ steps.decide.outputs.last }}
+  reason:
+    description: Why, on one line.
+    value: ${{ steps.decide.outputs.reason }}
+
+runs:
+  using: composite
+  steps:
+    - id: decide
+      shell: bash
+      env:
+        DEPLOY_TOKEN: ${{ inputs.token }}
+        DEPLOY_EVENT: ${{ github.event_name }}
+        DEPLOY_CI_SHA: ${{ github.event.workflow_run.head_sha }}
+        DEPLOY_CI_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        DEPLOY_CI_EVENT: ${{ github.event.workflow_run.event }}
+        DEPLOY_CI_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+        DEPLOY_BRANCH: ${{ github.event.repository.default_branch || 'main' }}
+        DEPLOY_WORKFLOW: ${{ inputs.workflow }}
+        DEPLOY_RECORD: ${{ inputs.record }}
+        DEPLOY_IGNORE: ${{ inputs.ignore }}
+        DEPLOY_PATHS: ${{ inputs.paths }}
+      run: |
+        # github.workflow_ref is owner/repo/.github/workflows/<file>@<ref>.
+        [ -n "$DEPLOY_WORKFLOW" ] || DEPLOY_WORKFLOW=$(basename "${GITHUB_WORKFLOW_REF%@*}")
+        export DEPLOY_WORKFLOW
+        node "$GITHUB_ACTION_PATH/decide.mjs"

@@ -548,9 +548,79 @@ the newest version, so what follows the publish acts on a version that
 exists.
 
 **Limits**: a republish whose only change is a runtime dependency floor
-(31% of the measured ones) still ships, by design. It costs one more
+(31% of the measured ones) still ships, by design; `update-wolffm` no longer
+moves one by itself. It costs one more
 packument read and one tarball download per gated package on every publish,
 billed like any install when the token is a PAT on a self-hosted runner.
+
+## deploy-decide
+
+[`deploy-decide/action.yml`](../../deploy-decide/action.yml) answers, for a
+workflow that restarts a service, whether this run should deploy and which
+commit. Every fleet repo used to answer "yes, `github.sha`" on every push. That
+ran in parallel with CI, so a red build went live as fast as a green one, and
+it ran for every bot dependency bump: one service restarted production 73
+times and another 79 times in the week to 2026-12-08 for commits that changed
+nothing either serves. hadoku-cardtable's `redeploy.yml` had
+carried the right answer in a `decide` job since 2026-10-03; this is that job
+as one action.
+
+```yaml
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success') && 'deploy-myservice' || format('deploy-myservice-skip-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  dispatch-redeploy:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - id: decide
+        uses: WolffM/hadoku-actions/deploy-decide@v1
+      - if: steps.decide.outputs.deploy == 'true'
+        uses: WolffM/hadoku-actions/repo-action@v1
+        with:
+          verb: notify
+          body: '{"event_type":"redeploy_service","client_payload":{"service":"myservice","sha":"${{ steps.decide.outputs.sha }}"}}'
+          service-key: ${{ secrets.KEY_SERVICE_MYREPO }}
+      - if: steps.decide.outputs.deploy == 'true'
+        uses: WolffM/hadoku-actions/deploy-decide/record@v1
+        with:
+          sha: ${{ steps.decide.outputs.sha }}
+```
+
+Under `workflow_run`, `github.sha` is the default branch's head when the run
+was created, not the commit CI tested, so `sha` is the CI run's `head_sha`,
+and nothing deploys for a CI that did not succeed, ran for a pull request or
+ran in a fork. It then deploys only when something servable changed since the
+last deploy this workflow asked for. Not since the parent commit: CI keeps one
+pending run per ref, so a code push followed by a docs push can collapse into
+one green run on the docs commit. The last deploy is the newest
+`dispatched-<sha>` artifact on this workflow's runs, which
+[`deploy-decide/record`](../../deploy-decide/record/action.yml) uploads after
+the request succeeded. `ignore` lists the paths that are never served
+(`docs/**`, `**/*.md`, `.claude/**` and `.github/**` by default), and `paths`
+narrows what can deploy to some directories of a repo that serves only those.
+A `workflow_dispatch` deploys `github.sha` with no gate.
+
+When it cannot tell, it deploys: no record in the last 50 runs, a diverged
+history, 300 or more changed files (more than the compare API lists), or an
+API answer it cannot read.
+
+**Limits**: the record expires after 30 days, so a service that has not
+deployed for that long redeploys once on its next green CI. It reads GitHub
+once per run it has to pass over to find a record, so a long streak of red CI
+runs costs that many reads. The CI workflow must be named in `workflows:` by
+its `name:`, and a docs-only push that starts no CI run deploys nothing.
 
 ## wait-for-live and prune-prereleases
 

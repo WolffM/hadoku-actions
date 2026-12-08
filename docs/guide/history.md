@@ -120,6 +120,19 @@ published, and `prune-prereleases` deletes the oldest prerelease builds
 past a keep count so a PPE environment's release list doesn't grow forever
 (`4b9a20a`).
 
+## The fleet CI standard, 2026-12-08
+
+A read-only audit of every workflow on the account (204 files, 44 repos)
+measured where a week of CI went, and three of its changes landed here
+together. `update-wolffm` stopped ratcheting a published package's `^` floor
+on every bump: the lockfile carries the bump now, and the latest-version
+assert and the re-run check read the lockfile instead of the manifest.
+`publish-gate`'s comparator stopped reading eight lowercase letters as a
+content hash and learned to pair chunks that share a name, the two reasons
+four packages could never be called equal. `deploy-decide` took
+hadoku-cardtable's `decide` job, the only deploy on the account that waited
+for its tests, and made it the one every repo calls.
+
 ## Trivia
 
 The two actions that left this repo on 2026-11-01 — `promote` and

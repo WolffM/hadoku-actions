@@ -15,17 +15,16 @@ features:
   - name: setup-python-venv and setup-nextest
     summary: 'Set up a toolchain without touching the shared runner: Python in an isolated throwaway venv, and a pinned, checksum-verified cargo-nextest so Rust tests write a report the test store can read.'
     anchor: setup-python-venv
-  - name: repo-action
-    summary: 'Asks the account management API to fast-forward a bot branch onto the default branch, or to send a release notification.'
-    anchor: repo-action-and-repo-action-cli
-  - name: update-wolffm and git-push
-    summary: "Bumps the account's own packages to their latest versions, commits to a bot branch, and promotes it through repo-action. Its push goes through git-push, which retries a push GitHub refuses for reasons of its own."
+  - name: repo-action, update-wolffm and git-push
+    summary: "Bump the account's own packages: the lockfile moves, a published package's version floor stays. The result goes to a bot branch through a retried push, and the account management API fast-forwards the default branch onto it."
     anchor: update-wolffm
   - name: publish-npmjs
     summary: "Mirrors an already-built package from the account's own registry to npmjs, behind a leak gate, across a two-job trusted-publishing handoff."
   - name: next-version and publish-gate
     summary: "Compute one patch above the newest published version for the CI job only, and skip a publish whose package is equivalent to the newest one, so a dependency bump that changes nothing shipped sets off no deploy."
     anchor: next-version
+  - name: deploy-decide
+    summary: 'Says whether a run should restart a service and which commit: only the one CI passed, and only when something it serves changed since the last deploy.'
 trivia:
   - 'It began as three byte-identical 5.5KB composite actions, hand-copied into three repos; by the time it moved into its own shared repo, 21 of 26 fleet repos reported nothing at all, one of them red for 46 runs across ten hours with only the daily digest to show it (`126237d`).'
   - '`publish-npmjs/public-packages.json` went from 9 names to 23 in nineteen days (`20ad07d` to `7b974f3`): one entry per decision, because listing a package there makes it world-readable on npmjs forever.'

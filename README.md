@@ -22,12 +22,13 @@ reference.
 | [`setup-python-venv`](setup-python-venv/action.yml) | setup-python on the fleet's toolcache, then a throwaway venv under `RUNNER_TEMP` — so CI stops installing into an interpreter the whole box shares. |
 | [`setup-nextest`](setup-nextest/action.yml) | A pinned, sha256-checked prebuilt cargo-nextest on `PATH`, so a Rust test step writes JUnit for `report-tests`. |
 | [`repo-action`](repo-action/action.yml) | Asks mgmt-api, with this repo's own service key, to promote a `bot/*` branch onto the default branch or to notify hadoku_site. What every child repo used `HADOKU_SITE_TOKEN` for. |
-| [`update-wolffm`](update-wolffm/action.yml) | Bumps `@wolffm/*` to latest, pushes `bot/update-wolffm` with the job's own token, and promotes it through mgmt-api. Replaces twenty drifted `update-wolffm.yml` bodies and their `HADOKU_SITE_TOKEN`. |
+| [`update-wolffm`](update-wolffm/action.yml) | Bumps `@wolffm/*` to latest (the lockfile; a published package's `^` floor stays where it was), pushes `bot/update-wolffm` with the job's own token, and promotes it through mgmt-api. Replaces twenty drifted `update-wolffm.yml` bodies and their `HADOKU_SITE_TOKEN`. |
 | [`git-push`](git-push/action.yml) | `git push` one refspec, retried when the remote refuses it: four tries, 5, 15 and 30 s apart. GitHub refuses a push now and then for reasons of its own (issue #10). |
 | [`repo-action-cli`](repo-action-cli/action.yml) | Exports `$REPO_ACTION`, the path of `repo-action`'s script, for a step that must promote from inside its own retry loop. Exit 2 means the default branch moved. |
 | [`publish-npmjs`](publish-npmjs/action.yml) | Republishes an already-built `@wolffm/*` package to npmjs as `@hadoku/*`, in the same job as its GitHub Packages publish, behind a leak gate. Only the names in `public-packages.json`. |
 | [`next-version`](next-version/action.yml) | Sets `package.json`'s version, in the CI workspace only, to one patch above the newest on the registry. Nothing is committed back. |
 | [`publish-gate`](publish-gate/action.yml) | Skips a publish whose tarball is equivalent to the registry's newest (only the version, the commit SHA, chunk hashes and devDependencies moved), so a bot dependency bump that changes nothing shipped stops setting off the update, deploy and fan-out after it. `report` mode by default. |
+| [`deploy-decide`](deploy-decide/action.yml) | Says whether a run should deploy and which commit: only the one CI passed (`workflow_run.head_sha`), and only when something servable changed since the last deploy. [`deploy-decide/record`](deploy-decide/record/action.yml) records each deploy for the next run to compare against. |
 | [`wait-for-live`](wait-for-live/action.yml) | Polls a URL until a field of its JSON answer equals the value this run published, so a deploy job goes green only once the deploy is being served. |
 | [`prune-prereleases`](prune-prereleases/action.yml) | Deletes this repo's oldest prereleases under a tag prefix, and their tags, keeping the newest N. |
 
@@ -438,6 +439,56 @@ Gate the publish and the npmjs leg on `ships`, nothing else: after a skip
 `packages_updated` dispatch run as they do on a re-run. A lockstep group is
 one step with every member in `package-dirs`. `packer: npm` for a repo that
 publishes with `npm publish`.
+
+## `deploy-decide`
+
+```yaml
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+# A red CI's run must not take the pending slot from a green one.
+concurrency:
+  group: ${{ (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success') && 'deploy-myservice' || format('deploy-myservice-skip-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  dispatch-redeploy:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    permissions:
+      actions: read     # this workflow's own runs and artifacts
+      contents: read    # the compare API
+    steps:
+      - id: decide
+        uses: WolffM/hadoku-actions/deploy-decide@v1
+        # with:
+        #   ignore: |          # never served; the default is these four
+        #     docs/**
+        #     **/*.md
+        #     .claude/**
+        #     .github/**
+        #   paths: |           # only these can deploy; default, every path
+        #     server/**
+      - if: steps.decide.outputs.deploy == 'true'
+        uses: WolffM/hadoku-actions/repo-action@v1
+        with:
+          verb: notify
+          body: '{"event_type":"redeploy_service","client_payload":{"service":"myservice","sha":"${{ steps.decide.outputs.sha }}"}}'
+          service-key: ${{ secrets.KEY_SERVICE_MYREPO }}
+      - if: steps.decide.outputs.deploy == 'true'
+        uses: WolffM/hadoku-actions/deploy-decide/record@v1
+        with:
+          sha: ${{ steps.decide.outputs.sha }}
+```
+
+Send `outputs.sha`, never `github.sha`: under `workflow_run` that is the
+branch head when the run was created, not the commit CI passed. Run `record`
+only after the deploy request succeeded; it is what the next run compares
+against. A `workflow_dispatch` deploys with no gate. The fleet standard this
+implements is hadoku_site `docs/operations/CI_STANDARD.md`.
 
 ## `wait-for-live` and `prune-prereleases`
 

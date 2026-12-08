@@ -1449,6 +1449,75 @@ jobs:
   # The fixture step has no `key`, so the action writes its document and
   # posts nothing; the poster is tested against a local HTTP server in
   # post.test.mjs. The job's own tests are reported through v1, relayed.
+  # deploy-decide: every way a deploy is decided, against a table of API
+  # answers; then the action itself against THIS repo's own runs, so the
+  # input-to-output wiring and the real API's shapes are exercised, and each
+  # run records a deploy the next run reads back (the first found none).
+  deploy-decide:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: deploy-decide cases
+        run: |
+          mkdir -p reports
+          node --test --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=junit --test-reporter-destination=reports/deploy-decide.xml \
+            deploy-decide/decide.test.mjs
+      # Through the released v1, not ./report-tests: see next-version's job.
+      - name: Report the tests
+        if: always()
+        uses: WolffM/hadoku-actions/report-tests@v1
+        with:
+          suite: deploy-decide
+          relay: 'true'
+          reports: node-test reports/deploy-decide.xml
+
+      - name: against this repo's own runs
+        id: live
+        uses: ./deploy-decide
+        with:
+          record: selftest-dispatched
+      - name: the outputs are an answer, for this run's own commit
+        env:
+          DEPLOY: ${{ steps.live.outputs.deploy }}
+          SHA: ${{ steps.live.outputs.sha }}
+          LAST: ${{ steps.live.outputs.last }}
+          REASON: ${{ steps.live.outputs.reason }}
+        run: |
+          set -euo pipefail
+          echo "deploy=$DEPLOY sha=$SHA last=$LAST reason=$REASON"
+          case "$DEPLOY" in true|false) ;; *) echo "::error::deploy is '$DEPLOY'"; exit 1 ;; esac
+          [ "$SHA" = "$GITHUB_SHA" ] || { echo "::error::sha is '$SHA', expected this run's $GITHUB_SHA"; exit 1; }
+          [ -n "$REASON" ] || { echo "::error::no reason given"; exit 1; }
+          case "$LAST" in ''|????????????????????????????????????????) ;; *) echo "::error::last is '$LAST'"; exit 1 ;; esac
+          # An unreadable API deploys with this reason; here the API is real
+          # and the token can read it, so that would be a wiring fault.
+          case "$REASON" in *'could not read'*|*'could not compare'*) echo "::error::the real API was unreadable: $REASON"; exit 1 ;; esac
+
+      - name: record this commit, for the next run to read back
+        uses: ./deploy-decide/record
+        with:
+          sha: ${{ steps.live.outputs.sha }}
+          record: selftest-dispatched
+
+      - name: a sha that is not a commit is refused
+        id: bad
+        continue-on-error: true
+        uses: ./deploy-decide/record
+        with:
+          sha: main
+      - name: assert the refusal fired
+        run: |
+          [ "${{ steps.bad.outcome }}" = "failure" ] || { echo "::error::record accepted 'main' as a commit"; exit 1; }
+          echo "refused, as it must be"
+
   report-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -21,6 +21,7 @@ one.
 | [`publish-npmjs`](../../publish-npmjs/action.yml) | Mirrors an already-built `@wolffm/*` package to npmjs as `@hadoku/*`: this half packs and leak-checks it, and [`publish-npmjs/publish`](../../publish-npmjs/publish/action.yml) is the second, GitHub-hosted half that runs the trusted-publishing handoff. |
 | [`next-version`](../../next-version/action.yml) | Computes one patch above the newest published version. |
 | [`publish-gate`](../../publish-gate/action.yml) | Skips a publish whose tarball is equivalent to the registry's newest. |
+| [`deploy-decide`](../../deploy-decide/action.yml) | Says whether a run should deploy and which commit: the one CI passed, when something servable changed since the last deploy. [`deploy-decide/record`](../../deploy-decide/record/action.yml) records each deploy for the next run. |
 | [`wait-for-live`](../../wait-for-live/action.yml) | Polls a URL until it reports a given version. |
 | [`prune-prereleases`](../../prune-prereleases/action.yml) | Deletes a repo's oldest prereleases past a keep count. |
 
@@ -45,6 +46,13 @@ next-version/next-version.mjs   the version arithmetic, with its own test file
 publish-gate/compare.mjs        the tarball comparison, with its own test file
 publish-gate/gate.mjs           the skip rules around it (reads next-version.mjs
                               and publish-npmjs/public-packages.json)
+update-wolffm/keep-floors.mjs   which ranges a bump puts back, with its own test file
+update-wolffm/lockfile.mjs      what a pnpm-lock.yaml resolves, read without a
+                              YAML dependency; assert-latest.mjs (the
+                              latest-version assert) and already-on.mjs (the
+                              re-run check) both ask it
+deploy-decide/decide.mjs        the deploy decision, with its own test file
+deploy-decide/record/           the record the next run's decision reads
 .github/workflows/selftest.yml  the one CI workflow: a job per action
 .github/selftest/            fixtures and stand-ins the self-test drives:
                               fake-broker.py, fake-e2e-store.py, fake-npm.sh,
@@ -97,6 +105,10 @@ arithmetic directly. `publish-gate` has two:
 `node --test publish-gate/compare.test.mjs publish-gate/gate.test.mjs`, the
 comparison's allowed differences (and each real change that could hide behind
 one) and every rule that makes the gate ship, run against a stand-in npm.
+`update-wolffm` has `node --test update-wolffm/keep-floors.test.mjs` (the
+floors a bump keeps and the lockfile reader) and `deploy-decide` has
+`node --test deploy-decide/decide.test.mjs` (every way a deploy is decided,
+against a table of API answers).
 
 Most of the other coverage — the `uses:`-based jobs in
 [`.github/workflows/selftest.yml`](../../.github/workflows/selftest.yml) —
@@ -133,7 +145,11 @@ custom `pnpm-version`) and that an empty credential is refused, by firing it.
 than a copy: commit-and-promote (a re-run after a landed bump, a real
 conflict), the latest-version assert, `resolve-targets.mjs` against a
 stand-in `npm` and a local tarball server, and the update step against a
-stand-in `pnpm`. `report-e2e`'s harness reads the stand-in store's own
+stand-in `pnpm`. Its `update-wolffm-floors` job proves the one thing
+`keep-floors.mjs` takes on trust against the real pnpm: a relock under the old
+floor keeps the new resolution. `deploy-decide`'s job runs the action against
+this repo's own runs and records a deploy, so the next run reads a real record
+back. `report-e2e`'s harness reads the stand-in store's own
 `{"inserted": N}` response back rather than just trusting a `curl` exit code,
 and reads the action's own parsed-rows file out of `$RUNNER_TEMP` to confirm
 a rerun mapped to `outcome: flaky, attempts: 2`. `vault-fetch` and
