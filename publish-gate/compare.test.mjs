@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 
-import { canonical, compareTarballs, readTarball, stampPattern } from './compare.mjs';
+import { canonical, collapseHash, compareTarballs, readTarball, stampPattern } from './compare.mjs';
 
 const SHA_A = '38ddd15916cce904c43620666cdaf2180573f36c';
 const SHA_B = 'fa5691c9d19f07c04e900110cdce8a407477bcb7';
@@ -141,14 +141,101 @@ test('a renamed chunk whose code changed is not equal', () => {
 	assert.equal(compareTarballs(prev, next, OPTS).equal, false);
 });
 
-test('two chunks that normalise to one name fail toward publishing', () => {
-	const files = { 'dist/a-AAAAAAAA.js': '1', 'dist/a-BBBBBBBB.js': '2' };
+// Several chunks under one name: tsup writes `chunk-<hash>.js` for every shared
+// chunk, and Vite gives two builds of one module the same stem. Until
+// 2026-12-08 any such tree was "not equal" outright, so cdn-client and
+// resume-bot could never skip (hadoku_site#796).
+const twoChunks = (h1, h2, { one = 'export const a = 1;', two = 'export const b = 2;', entry = h1 } = {}) => ({
+	'dist/index.js': `import "./chunk-${entry}.js";`,
+	[`dist/chunk-${h1}.js`]: one,
+	[`dist/chunk-${h2}.js`]: two,
+});
+
+test('chunks that share a name are paired by their content', () => {
+	const prev = tree({ ...base('1.9.92', SHA_A), ...twoChunks('67BH4DKM', 'XC7GPARQ') });
+	// The hashes moved AND sort the other way round: the pairing is by content.
+	const next = tree({ ...base('1.9.93', SHA_B), ...twoChunks('ZZ7GPARQ', 'AA7H4DKM') });
+	assert.deepEqual(compareTarballs(prev, next, OPTS), { equal: true, reason: 'equal' });
+});
+
+test('a changed chunk among several that share a name is not equal', () => {
+	const prev = tree({ ...base('1.9.92', SHA_A), ...twoChunks('67BH4DKM', 'XC7GPARQ') });
+	const next = tree({ ...base('1.9.93', SHA_B), ...twoChunks('ZZ7GPARQ', 'AA7H4DKM', { two: 'export const b = 3;' }) });
+	assert.equal(compareTarballs(prev, next, OPTS).equal, false);
+});
+
+test('a reference that moved to the other same-named chunk is not equal', () => {
+	const prev = tree({ ...base('1.9.92', SHA_A), ...twoChunks('67BH4DKM', 'XC7GPARQ') });
+	const next = tree({ ...base('1.9.93', SHA_B), ...twoChunks('ZZ7GPARQ', 'AA7H4DKM', { entry: 'AA7H4DKM' }) });
+	assert.equal(compareTarballs(prev, next, OPTS).equal, false);
+});
+
+// Two chunks whose own text is the same once hashes are gone, told apart only
+// by WHICH sibling each imports. One round of labels cannot see that.
+const chained = ([a1, a2, b1, b2], entry) => ({
+	'dist/index.js': `import "./a-${entry}.js";`,
+	[`dist/a-${a1}.js`]: `import "./b-${b1}.js";`,
+	[`dist/a-${a2}.js`]: `import "./b-${b2}.js";`,
+	[`dist/b-${b1}.js`]: 'export const v = "p";',
+	[`dist/b-${b2}.js`]: 'export const v = "q";',
+});
+
+test('same-named chunks that differ only in what they import are still paired', () => {
+	const prev = tree({ ...base('1.9.92', SHA_A), ...chained(['AAAA1111', 'BBBB2222', 'CCCC3333', 'DDDD4444'], 'AAAA1111') });
+	const same = tree({ ...base('1.9.93', SHA_B), ...chained(['ZZZZ9999', 'EEEE5555', 'YYYY8888', 'FFFF6666'], 'ZZZZ9999') });
+	assert.deepEqual(compareTarballs(prev, same, OPTS), { equal: true, reason: 'equal' });
+	// The entry now reaches "q" where it reached "p".
+	const moved = tree({ ...base('1.9.93', SHA_B), ...chained(['ZZZZ9999', 'EEEE5555', 'YYYY8888', 'FFFF6666'], 'EEEE5555') });
+	assert.equal(compareTarballs(prev, moved, OPTS).equal, false);
+});
+
+test('a different number of same-named chunks is not equal', () => {
+	const prev = tree({ ...base('1.9.92', SHA_A), ...twoChunks('67BH4DKM', 'XC7GPARQ') });
+	const next = tree({
+		...base('1.9.93', SHA_B),
+		...twoChunks('67BH4DKM', 'XC7GPARQ'),
+		'dist/chunk-QQ11QQ11.js': 'export const c = 3;',
+	});
+	assert.equal(compareTarballs(prev, next, OPTS).equal, false);
+	assert.equal(compareTarballs(next, prev, OPTS).equal, false);
+});
+
+test('same-named chunks nothing tells apart fail toward publishing', () => {
+	const files = { 'dist/a-AAAA1111.js': 'export {};', 'dist/a-BBBB2222.js': 'export {};' };
 	const prev = tree({ ...base('1.9.92', SHA_A), ...files });
 	const next = tree({ ...base('1.9.93', SHA_B), ...files });
 	assert.deepEqual(compareTarballs(prev, next, OPTS), {
 		equal: false,
-		reason: 'newest: two files normalise to package/dist/a-HASH.js',
+		reason: 'newest: two files normalise to a-HASH.js and nothing tells them apart',
 	});
+});
+
+// `-capacity.js` and `-settings.js` are eight characters after a dash and are
+// file names, not hashes. Read as hashes, fleet-manager's four
+// fleet-report-types-*.js and platform-wire's room-requests.js/room-settings.js
+// collided on every verdict of the shadow week (40 of 40, 51 of 51).
+test('eight lowercase letters after a dash are a file name, not a content hash', () => {
+	assert.equal(collapseHash('chunk-67BH4DKM.js'), 'chunk-HASH.js');
+	assert.equal(collapseHash('index-4ebwdxt6.js'), 'index-HASH.js');
+	assert.equal(collapseHash('Room-Ep6GkVA3.css'), 'Room-HASH.css');
+	assert.equal(collapseHash('room-settings.js'), null);
+	assert.equal(collapseHash('fleet-report-types-capacity.js'), null);
+	assert.equal(collapseHash('ci-runner-fallback.js'), null);
+	assert.equal(collapseHash('index.js'), null);
+
+	const files = { 'dist/room-requests.js': 'export const r = 1;', 'dist/room-settings.js': 'export const s = 2;' };
+	const prev = tree({ ...base('1.9.92', SHA_A), ...files });
+	assert.deepEqual(compareTarballs(prev, tree({ ...base('1.9.93', SHA_B), ...files }), OPTS), {
+		equal: true,
+		reason: 'equal',
+	});
+	// A file renamed from one word to another is a change a deep import sees.
+	const renamed = tree({
+		...base('1.9.93', SHA_B),
+		'dist/room-requests.js': 'export const r = 1;',
+		'dist/room-timeouts.js': 'export const s = 2;',
+	});
+	assert.equal(compareTarballs(prev, renamed, OPTS).reason, 'removed package/dist/room-settings.js');
 });
 
 test('an added or removed file is not equal', () => {

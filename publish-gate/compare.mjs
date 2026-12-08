@@ -20,10 +20,15 @@
 //   - the package's own version string and the commit SHA (full, or a 7+ char
 //     prefix) stamped into a text file, matched on token boundaries only;
 //   - a bundler content hash in a file name (`-XXXXXXXX.js`), and references
-//     to that name inside other files;
+//     to that name inside other files. A hash has a digit or a capital in it:
+//     eight lowercase letters are a word (`room-settings.js`), and reading
+//     them as a hash made fleet-manager and platform-wire uncomparable for the
+//     whole shadow week (hadoku_site#796). Several chunks that share a name
+//     (`chunk-67BH4DKM.js`, `chunk-XC7GPARQ.js`) are paired by their content;
 //   - `.map` files, which execute nothing (their `sources` carry pnpm store
 //     paths with dependency versions in them).
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
@@ -31,7 +36,13 @@ import { pathToFileURL } from 'node:url';
 
 const INSTALL_HOOKS = new Set(['preinstall', 'install', 'postinstall', 'prepare']);
 const DEP_FIELDS = ['dependencies', 'peerDependencies', 'optionalDependencies'];
-const HASHED = /-[A-Za-z0-9_-]{8}(\.(?:js|mjs|cjs|css))$/;
+const HASHED = /-([A-Za-z0-9_-]{8})(\.(?:js|mjs|cjs|css))$/;
+
+/** `name-HASH.js` for a file name that carries a content hash, else null. */
+export function collapseHash(base) {
+	const m = base.match(HASHED);
+	return m && /[A-Z0-9]/.test(m[1]) ? base.replace(HASHED, `-HASH${m[2]}`) : null;
+}
 
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -109,6 +120,69 @@ export function canonical(v) {
 	return JSON.stringify(v);
 }
 
+const digest = (s) => createHash('sha256').update(s).digest('hex');
+
+/**
+ * The name each hashed file name takes once its hash is gone, or a reason
+ * string. A name only one file has is `x-HASH.js`. Files that share one are
+ * told apart by what they hold: each gets a label from its own content with
+ * every hashed name inside it replaced by that file's label (refined until no
+ * new labels appear, so two chunks that differ only in which sibling they
+ * import still get different labels), and they are numbered in label order:
+ * `x-HASH~1.js`, `x-HASH~2.js`. Equal trees give equal labels, so the same
+ * chunk takes the same number on both sides. Two files no round tells apart
+ * stay ambiguous, and an ambiguous tree is never equal.
+ */
+function hashedNames(texts) {
+	const collapsed = new Map();
+	const holders = new Map();
+	for (const path of texts.keys()) {
+		const base = path.split('/').pop();
+		const to = collapseHash(base);
+		if (!to) continue;
+		collapsed.set(base, to);
+		holders.set(base, [...(holders.get(base) ?? []), path]);
+	}
+	const groups = new Map();
+	for (const [base, to] of collapsed) groups.set(to, [...(groups.get(to) ?? []), base]);
+	if (![...groups.values()].some((g) => g.length > 1)) return { names: collapsed };
+
+	const hashed = new RegExp([...collapsed.keys()].sort((a, b) => b.length - a.length).map(escape).join('|'), 'g');
+	const labelWith = (nameOf) => {
+		const out = new Map();
+		for (const [base, paths] of holders) {
+			const parts = paths.sort().map((p) => {
+				const body = texts.get(p);
+				const dir = p.slice(0, p.length - base.length);
+				return `${dir}\0${typeof body === 'string' ? body.replace(hashed, nameOf) : digest(body)}`;
+			});
+			out.set(base, digest(parts.join('\0')));
+		}
+		return out;
+	};
+	let labels = labelWith((b) => collapsed.get(b));
+	for (let distinct = 0, round = 0; round < collapsed.size; round++) {
+		const count = new Set(labels.values()).size;
+		if (count === distinct) break;
+		distinct = count;
+		const seen = labels;
+		labels = labelWith((b) => `${collapsed.get(b)}#${seen.get(b)}`);
+	}
+	const names = new Map();
+	for (const [to, bases] of groups) {
+		if (bases.length === 1) {
+			names.set(bases[0], to);
+			continue;
+		}
+		bases.sort((a, b) => (labels.get(a) < labels.get(b) ? -1 : 1));
+		if (bases.some((b, i) => i && labels.get(b) === labels.get(bases[i - 1]))) {
+			return { reason: `two files normalise to ${to} and nothing tells them apart` };
+		}
+		bases.forEach((b, i) => names.set(b, to.replace('-HASH', `-HASH~${i + 1}`)));
+	}
+	return { names, hashed };
+}
+
 /**
  * One tree, normalised: Map<normalised path, normalised content>, or a reason
  * string when it cannot be normalised unambiguously.
@@ -116,31 +190,27 @@ export function canonical(v) {
 function normaliseTree(files, ctx) {
 	const pattern = stampPattern(ctx);
 	const stamp = (s) => (pattern ? s.replace(pattern, 'STAMP') : s);
-	const rename = new Map();
-	for (const path of files.keys()) {
-		if (path.endsWith('.map')) continue;
-		const m = path.match(HASHED);
-		if (m) rename.set(path, path.replace(HASHED, `-HASH${m[1]}`));
-	}
-	const out = new Map();
+	// Stamped before anything is labelled: a label must not move with the
+	// version or the commit.
+	const texts = new Map();
 	for (const [path, buf] of files) {
 		if (path.endsWith('.map')) continue;
-		const name = rename.get(path) ?? path;
+		const text = path === 'package/package.json' ? null : asText(buf);
+		texts.set(path, text === null ? buf : stamp(text));
+	}
+	const { names, hashed: known, reason } = hashedNames(texts);
+	if (reason) return { reason };
+	const hashed =
+		known ??
+		(names.size ? new RegExp([...names.keys()].sort((a, b) => b.length - a.length).map(escape).join('|'), 'g') : null);
+	const out = new Map();
+	for (const [path, body] of texts) {
+		const base = path.split('/').pop();
+		const name = names.has(base) ? path.slice(0, path.length - base.length) + names.get(base) : path;
 		if (out.has(name)) return { reason: `two files normalise to ${name}` };
-		if (path === 'package/package.json') {
-			out.set(name, manifestView(buf.toString('utf8'), ctx));
-			continue;
-		}
-		let text = asText(buf);
-		if (text === null) {
-			out.set(name, buf);
-			continue;
-		}
-		for (const [from, to] of rename) {
-			const base = from.split('/').pop();
-			text = text.split(base).join(to.split('/').pop());
-		}
-		out.set(name, stamp(text));
+		if (path === 'package/package.json') out.set(name, manifestView(body.toString('utf8'), ctx));
+		else if (typeof body !== 'string') out.set(name, body);
+		else out.set(name, hashed ? body.replace(hashed, (b) => names.get(b)) : body);
 	}
 	return { tree: out };
 }

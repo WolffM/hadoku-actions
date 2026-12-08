@@ -505,13 +505,20 @@ Equivalent means the same files, and the same manifest apart from `version`,
 `gitHead`, `devDependencies` and the non-install `scripts`. Inside the files
 only the package's own version and the commit SHA (full or a 7+ character
 prefix, each matched as a whole token), a bundler content hash in a file name
-and the references to it may differ; `.map` files are left out. In a lockstep
+and the references to it may differ; `.map` files are left out. A content
+hash is eight characters after a dash with a digit or a capital among them:
+eight lowercase letters are a word (`room-settings.js`), and reading them as
+a hash left hadoku-fleet-manager and platform-wire uncomparable for the whole
+shadow week of 2026-12-01. Several chunks that share a name once their hashes
+are gone (`chunk-67BH4DKM.js`, `chunk-XC7GPARQ.js`) are paired by what they
+hold, each labelled from its own content and the labels of the chunks it
+refers to. In a lockstep
 group a member's exact pin on a sibling at the group version is allowed to
 move too, and the group skips only together.
 
 It ships whenever it cannot prove equality. That covers a first publish, a
 committed minor or major bump, a re-run, and an unreadable registry or
-tarball. It covers two chunk names that normalise to one, and an npmjs mirror
+tarball. It covers same-named chunks nothing tells apart, and an npmjs mirror
 (`publish-npmjs/public-packages.json`) that does not serve the newest yet.
 Every `workflow_dispatch`, the operator's "publish now", ships too. A mode it does not know fails the step, so a typo
 never reads as report or enforce.
