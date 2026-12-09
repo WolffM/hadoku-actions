@@ -1018,6 +1018,33 @@ jobs:
             || { echo "::error::unreachable broker did not fall back"; exit 1; }
           echo "fell back to npm-token"
 
+      # ── the Node version ─────────────────────────────────────────────────
+      # `defaults` above proved 24 with no .nvmrc. 22 here because it differs
+      # from the default: a .nvmrc saying 24 would pass with the read broken.
+      - name: write a .nvmrc that differs from the default
+        run: printf '22\n' > .nvmrc
+      - name: without node-version the .nvmrc is read
+        uses: ./setup-pnpm
+        with:
+          npm-token: not-a-real-token
+      - name: assert node is the .nvmrc version
+        run: |
+          n=$(node --version)
+          case "$n" in v22.*) ;; *) echo "::error::node is $n, expected v22.x from .nvmrc"; exit 1 ;; esac
+          echo ".nvmrc read: node $n"
+
+      - name: a passed node-version wins over the .nvmrc
+        uses: ./setup-pnpm
+        with:
+          npm-token: not-a-real-token
+          node-version: '24'
+      - name: assert node is the passed version
+        run: |
+          n=$(node --version)
+          case "$n" in v24.*) ;; *) echo "::error::node is $n, expected v24.x as passed over .nvmrc"; exit 1 ;; esac
+          rm .nvmrc
+          echo "passed version won: node $n"
+
   vault-fetch:
     runs-on: ubuntu-latest
     timeout-minutes: 5

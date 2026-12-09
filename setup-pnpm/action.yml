@@ -74,11 +74,14 @@ description: >-
 inputs:
   node-version:
     description: >-
-      Node major to install. 24 since 2026-11-25: hokon runs every hub service
-      on 24, and Node 22's node:test JUnit names no file, so its tests could
-      not be told apart in the fleet test store.
+      Node version to install. Not passed: the workspace's .nvmrc when the
+      checkout has one, else 24 (since 2026-11-25: hokon runs every hub
+      service on 24, and Node 22's node:test JUnit names no file, so its tests
+      could not be told apart in the fleet test store). A passed value always
+      wins over .nvmrc. Read .nvmrc only after actions/checkout: before it the
+      file is not there and the job gets 24.
     required: false
-    default: '24'
+    default: ''
   pnpm-version:
     description: >-
       pnpm version corepack activates. Keep it equal to the repo's
@@ -141,9 +144,31 @@ outputs:
 runs:
   using: composite
   steps:
+    # A repo that keeps its Node version in .nvmrc used to read it into a step
+    # output before every call (hadoku-cardtable, nine times). setup-node
+    # parses the file itself through node-version-file; given neither input it
+    # would use whatever node is on the runner's PATH, so exactly one is set.
+    - name: Resolve the Node version
+      id: node
+      shell: bash
+      env:
+        NODE_VERSION: ${{ inputs.node-version }}
+      run: |
+        if [ -n "$NODE_VERSION" ]; then
+          echo "version=$NODE_VERSION" >> "$GITHUB_OUTPUT"
+          echo "node $NODE_VERSION, as passed"
+        elif [ -f .nvmrc ]; then
+          echo "file=.nvmrc" >> "$GITHUB_OUTPUT"
+          echo "node from .nvmrc: $(head -n1 .nvmrc)"
+        else
+          echo "version=24" >> "$GITHUB_OUTPUT"
+          echo "node 24, the fleet default (no node-version, no .nvmrc)"
+        fi
+
     - uses: actions/setup-node@v6
       with:
-        node-version: ${{ inputs.node-version }}
+        node-version: ${{ steps.node.outputs.version }}
+        node-version-file: ${{ steps.node.outputs.file }}
         registry-url: ${{ inputs.registry-url }}
         scope: ${{ inputs.scope }}
 

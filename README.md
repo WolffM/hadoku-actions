@@ -231,8 +231,9 @@ leave it unset for a standalone `workflow_dispatch` of your own `e2e.yml`.
   run: pnpm install --frozen-lockfile
 ```
 
-`node-version` (`24`), `pnpm-version` (`11.5.0`), `registry-url` and `scope`
-all default to the fleet's values. Keep `pnpm-version` equal to the repo's
+`pnpm-version` (`11.5.0`), `registry-url` and `scope` default to the fleet's
+values. `node-version`, when not passed, is the checkout's `.nvmrc`, and `24`
+without one; a passed `node-version` always wins. Keep `pnpm-version` equal to the repo's
 `package.json` `packageManager` — corepack is pinned by that field locally,
 and a workflow disagreeing with it is drift nothing reports. The pnpm store
 is pinned for the rest of the job at `store-dir` (default
