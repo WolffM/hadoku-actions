@@ -16,9 +16,15 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# One run per ref. A pull request's run is cancelled by its next push; main's
+# never is (the fleet CI standard, hadoku_site docs/operations/CI_STANDARD.md):
+# hadoku_site's actions-release moves v1 only to a commit whose selftest
+# passed, so a main run cancelled by the next push leaves that commit with no
+# verdict and unreleasable on its own (997edc3's run 48402132216, 2026-12-09).
+# A newer push still replaces a run that is only queued.
 concurrency:
   group: selftest-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
