@@ -1,0 +1,60 @@
+name: Publish range
+description: >-
+  The commit a publish ships (the checkout's HEAD, which a workflow_run caller
+  checks out at the commit CI passed) and the commit to diff it from: the
+  registry newest's gitHead, the last commit that actually shipped. With
+  several packages, the oldest of theirs.
+
+# THE CALLER:
+#   - checks out `github.event.workflow_run.head_sha || github.sha` with
+#     `fetch-depth: 0` (a base outside a shallow history sets publish_all);
+#   - has a registry setup and a NODE_AUTH_TOKEN that can read its packages
+#     (setup-pnpm), as next-version does;
+#   - diffs `base..sha` in its change checks and lets every package through
+#     when `publish_all` is 'true', then gates each publish with
+#     publish-gate, which ships only what differs from the registry;
+#   - sends `sha`, never github.sha, in what it tells hadoku_site.
+#
+# Why the registry and not the push: publish-range/range.mjs.
+
+inputs:
+  package-dirs:
+    description: >-
+      Newline-separated dirs of the packages this workflow publishes. The base
+      is the oldest of their newest versions' gitHeads. Default '.'.
+    required: false
+    default: .
+  event:
+    description: >-
+      The event this publish answers. 'workflow_dispatch' sets publish_all.
+      Default github.event_name.
+    required: false
+    default: ${{ github.event_name }}
+
+outputs:
+  sha:
+    description: The commit being published (the checkout's HEAD).
+    value: ${{ steps.range.outputs.sha }}
+  base:
+    description: >-
+      Diff from here to `sha`. The newest version's gitHead; when publish_all
+      is 'true', the parent of `sha` (or `sha` itself for a root commit).
+    value: ${{ steps.range.outputs.base }}
+  publish_all:
+    description: >-
+      'true' on a dispatch, for a package never published, or when the base
+      cannot be trusted. Every package then goes to publish-gate.
+    value: ${{ steps.range.outputs.publish_all }}
+  reason:
+    description: Why, on one line.
+    value: ${{ steps.range.outputs.reason }}
+
+runs:
+  using: composite
+  steps:
+    - id: range
+      shell: bash
+      env:
+        PUBLISH_RANGE_DIRS: ${{ inputs.package-dirs }}
+        PUBLISH_RANGE_EVENT: ${{ inputs.event }}
+      run: node "$GITHUB_ACTION_PATH/range.mjs"

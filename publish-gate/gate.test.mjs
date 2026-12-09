@@ -2,6 +2,7 @@
 // tarballs from fixture dirs. Every way to ship has a case, and so does the
 // one way to skip: a wrong skip is the failure that matters.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -73,7 +74,7 @@ function fixture(packages) {
 		return { out, record };
 	};
 	const version = (i = 0) => JSON.parse(readFileSync(join(dirs[i], 'package.json'), 'utf8')).version;
-	return { run, version };
+	return { run, version, dirs };
 }
 
 const demo = (opts = {}) => ({
@@ -240,4 +241,17 @@ test('a group whose members are at different versions ships', async () => {
 test('an unknown mode fails rather than reading as report', async () => {
 	const f = fixture(demo());
 	await assert.rejects(f.run({ PUBLISH_GATE_MODE: 'enforced' }), /mode 'enforced' is neither report nor enforce/);
+});
+
+test('the commit stamped in the build is the checkout HEAD, not GITHUB_SHA (the branch head under workflow_run)', async () => {
+	const f = fixture(demo({ prev: { 'package.json': manifest('@wolffm/demo', '1.0.1', SHA_A), 'dist/a.js': `build="${SHA_A}";` } }));
+	const ws = f.dirs[0];
+	// The checkout is the package dir's parent, as in a repo whose package is a subdirectory.
+	const git = (...a) => execFileSync('git', ['-C', dirname(ws), ...a], { encoding: 'utf8' }).trim();
+	git('init', '-q');
+	git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'built');
+	const head = git('rev-parse', 'HEAD');
+	write(ws, { 'dist/a.js': `build="${head}";` });
+	const { out } = await f.run({ PUBLISH_GATE_SHA: '', GITHUB_SHA: 'b0a7b0a7b0a7b0a7b0a7b0a7b0a7b0a7b0a7b0a7', PUBLISH_GATE_MODE: 'enforce' });
+	assert.equal(out.verdict, 'skip', out.reason);
 });

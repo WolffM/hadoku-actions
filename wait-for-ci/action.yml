@@ -1,0 +1,55 @@
+name: Wait for CI
+description: >-
+  Wait until every named CI workflow has answered for this commit. 'go' is
+  'true' only when every one passed; a red one ends the wait at once with
+  'false'; no answer by the deadline fails the step. A workflow_dispatch goes
+  without waiting.
+
+# For a job that runs on its own push but must act only on CI's verdict: a
+# publish that cannot be a `workflow_run` of CI (wait-for-ci/wait.mjs says
+# which, and why). The caller's next job `needs:` this one and runs
+# `if: needs.<job>.outputs.go == 'true'`. The job needs `actions: read`.
+# Where a workflow_run CAN be used, use it: a wait holds a runner for as long
+# as CI takes.
+
+inputs:
+  workflows:
+    description: >-
+      Newline-separated workflow file names (test.yml) whose push run on `sha`
+      must pass.
+    required: true
+  sha:
+    description: The commit. Default the CI run's head_sha, else github.sha.
+    required: false
+    default: ${{ github.event.workflow_run.head_sha || github.sha }}
+  timeout-minutes:
+    description: >-
+      How long a run may go unanswered before the step fails. Size it at
+      twice the CI's p95 or more, and keep the job's own timeout above it.
+    required: false
+    default: '30'
+  token:
+    description: Reads this repo's runs. Default github.token.
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  go:
+    description: "'true' when every workflow passed `sha`, or on a dispatch."
+    value: ${{ steps.wait.outputs.go }}
+  reason:
+    description: Why, on one line.
+    value: ${{ steps.wait.outputs.reason }}
+
+runs:
+  using: composite
+  steps:
+    - id: wait
+      shell: bash
+      env:
+        WAIT_WORKFLOWS: ${{ inputs.workflows }}
+        WAIT_SHA: ${{ inputs.sha }}
+        WAIT_TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
+        WAIT_TOKEN: ${{ inputs.token }}
+        WAIT_EVENT: ${{ github.event_name }}
+      run: node "$GITHUB_ACTION_PATH/wait.mjs"

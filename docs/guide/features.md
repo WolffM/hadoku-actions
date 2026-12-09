@@ -502,6 +502,10 @@ other registry failure fails the step rather than guess. It also writes a
 after a later step failed could not tell it had already published, and
 would ship the same build again as a fresh patch. The `published: 'true'`
 output tells the caller to skip the publish and resume from there.
+The publishing commit is the checkout's HEAD, not `GITHUB_SHA`: under
+`workflow_run` that is the branch head when the run was created, so a
+publish behind CI would record the wrong commit and never recognise its own
+re-run. `publish-gate` takes its stamp commit the same way.
 
 **Limits**: needs `actions/setup-node` already configured with the package's
 `registry-url` and `scope`, and a `NODE_AUTH_TOKEN` with at least read access,
@@ -621,6 +625,59 @@ deployed for that long redeploys once on its next green CI. It reads GitHub
 once per run it has to pass over to find a record, so a long streak of red CI
 runs costs that many reads. The CI workflow must be named in `workflows:` by
 its `name:`, and a docs-only push that starts no CI run deploys nothing.
+
+## publish-range
+
+[`publish-range/action.yml`](../../publish-range/action.yml) answers, for a
+publish that runs on `workflow_run` of CI, which commit to publish and what to
+diff it from. A publish used to run on its own push, beside CI, so a red commit
+shipped as fast as a green one (the fleet CI standard moved every publish
+behind CI on 2026-12-09). A push-triggered publish found its range from
+`github.event.before`, widened to the last commit a publish of it succeeded on.
+Neither survives the move: a `workflow_run` has no push, CI keeps one pending
+run per ref so one green run can stand for several pushes, and a
+`workflow_run` run's `head_sha` is the branch head when it was created, not
+the commit it published.
+
+The registry already says what last shipped: each version's `gitHead` is the
+commit it was published from (next-version writes it, since `pnpm publish`
+does not). So `sha` is the checkout's HEAD (the caller checks out
+`workflow_run.head_sha`), and `base` is the newest version's `gitHead`, the
+oldest of them across several packages. A gate skip leaves the newest where it
+was, so the next run diffs from there again: nothing a skipped or failed run
+held back can strand.
+
+When it cannot trust the base it sets `publish_all`: a package never
+published, a version with no `gitHead`, or one published from a commit outside
+this checkout's history (a rewrite, a shallow clone). The caller's change
+checks then let every package through to `publish-gate`, which ships only what
+differs from the registry. A `workflow_dispatch` always sets it.
+
+**Limits**: the checkout needs `fetch-depth: 0`, or every base reads as
+outside its history and everything goes to the gate. It reads the registry
+once more per package than next-version already does.
+
+## wait-for-ci
+
+[`wait-for-ci/action.yml`](../../wait-for-ci/action.yml) is for a publish that
+cannot be a `workflow_run` of CI. The platform repo has eleven publishes, each
+on its own `paths`. Its CI runs about forty times a day on main, so as
+`workflow_run`s they would be over four hundred runs a day to find the few that
+touch a package. hadoku-fleet-manager's CI runs on `ppe`, and its main only
+receives commits CI passed there. Each keeps its push trigger, and the publish
+job `needs:` a job that calls this.
+
+It asks GitHub for each named workflow's push run on the commit until each
+has answered. Every one a success is a go. Any other conclusion ends the wait
+at once with no go, and the step stays green: that workflow reports its own
+red. A workflow with no answer by `timeout-minutes` fails the step, so a check
+that never started reads as red, never as a pass. A `workflow_dispatch` goes
+without waiting.
+
+**Limits**: the wait holds a runner for as long as CI takes, which is why a
+`workflow_run` is preferred wherever one fits. A workflow the push did not
+start (a `paths` filter that misses the commit) has no run to find, so the
+caller must name only workflows its own `paths` always start.
 
 ## wait-for-live and prune-prereleases
 

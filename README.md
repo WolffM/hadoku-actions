@@ -29,6 +29,8 @@ reference.
 | [`next-version`](next-version/action.yml) | Sets `package.json`'s version, in the CI workspace only, to one patch above the newest on the registry. Nothing is committed back. |
 | [`publish-gate`](publish-gate/action.yml) | Skips a publish whose tarball is equivalent to the registry's newest (only the version, the commit SHA, chunk hashes and devDependencies moved), so a bot dependency bump that changes nothing shipped stops setting off the update, deploy and fan-out after it. `report` mode by default. |
 | [`deploy-decide`](deploy-decide/action.yml) | Says whether a run should deploy and which commit: only the one CI passed (`workflow_run.head_sha`), and only when something servable changed since the last deploy. [`deploy-decide/record`](deploy-decide/record/action.yml) records each deploy for the next run to compare against. |
+| [`publish-range`](publish-range/action.yml) | For a publish that runs on CI's verdict: the commit to publish (the checkout's HEAD) and the commit to diff it from, which is the registry newest's `gitHead`, the last commit that actually shipped. |
+| [`wait-for-ci`](wait-for-ci/action.yml) | For a job that runs on its own push but must act only on CI's verdict: waits until every named CI workflow has answered for the commit, and says go only when all passed. |
 | [`wait-for-live`](wait-for-live/action.yml) | Polls a URL until a field of its JSON answer equals the value this run published, so a deploy job goes green only once the deploy is being served. |
 | [`prune-prereleases`](prune-prereleases/action.yml) | Deletes this repo's oldest prereleases under a tag prefix, and their tags, keeping the newest N. |
 
@@ -490,6 +492,75 @@ branch head when the run was created, not the commit CI passed. Run `record`
 only after the deploy request succeeded; it is what the next run compares
 against. A `workflow_dispatch` deploys with no gate. The fleet standard this
 implements is hadoku_site `docs/operations/CI_STANDARD.md`.
+
+## `publish-range` and `wait-for-ci`
+
+A publish runs on CI's verdict, as a deploy does: on `workflow_run` of CI.
+
+```yaml
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success') && 'publish-myrepo' || format('publish-myrepo-skip-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+      # ... setup-pnpm, install ...
+      - id: range
+        uses: WolffM/hadoku-actions/publish-range@v1
+        with:
+          package-dirs: |
+            .
+            worker
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.HADOKU_NPM_READ_TOKEN }}
+      # change checks diff `steps.range.outputs.base`..HEAD, and let every
+      # package through when `publish_all` is 'true'; then next-version,
+      # publish-gate, the publish. Tell hadoku_site `steps.range.outputs.sha`.
+```
+
+A workflow that cannot be a `workflow_run` (its CI runs elsewhere, or it is
+one of many path-filtered publishes in a busy repo) keeps its push trigger,
+and its publish job `needs:` a job that waits:
+
+```yaml
+jobs:
+  ci:
+    permissions:
+      actions: read
+    outputs:
+      go: ${{ steps.wait.outputs.go }}
+    steps:
+      - id: wait
+        uses: WolffM/hadoku-actions/wait-for-ci@v1
+        with:
+          workflows: |
+            test.yml
+            typecheck.yml
+          timeout-minutes: '30'
+  publish:
+    needs: ci
+    if: needs.ci.outputs.go == 'true'
+```
+
+next-version and publish-gate take the commit from the checkout, so both read
+the commit CI passed under either trigger.
 
 ## `wait-for-live` and `prune-prereleases`
 

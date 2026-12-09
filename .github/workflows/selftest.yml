@@ -1545,6 +1545,129 @@ jobs:
           [ "${{ steps.bad.outcome }}" = "failure" ] || { echo "::error::record accepted 'main' as a commit"; exit 1; }
           echo "refused, as it must be"
 
+  # publish-range: every way the base is chosen or distrusted, against real
+  # git histories, then the composite through `uses:` on this checkout with a
+  # stand-in npm whose newest version was published from HEAD~1.
+  publish-range:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: publish-range cases
+        run: |
+          mkdir -p reports
+          node --test --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=junit --test-reporter-destination=reports/publish-range.xml \
+            publish-range/range.test.mjs
+      # Through the released v1, not ./report-tests: see next-version's job.
+      - name: Report the tests
+        if: always()
+        uses: WolffM/hadoku-actions/report-tests@v1
+        with:
+          suite: publish-range
+          relay: 'true'
+          reports: node-test reports/publish-range.xml
+
+      - name: the newest was published from the parent
+        run: echo "FAKE_GITHEAD=$(git rev-parse HEAD~1)" >> "$GITHUB_ENV"
+      - name: publish-range on this checkout
+        id: range
+        uses: ./publish-range
+        env:
+          PUBLISH_RANGE_NPM: ${{ github.workspace }}/.github/selftest/fake-range-npm.sh
+        with:
+          package-dirs: .github/selftest/next-version-fixture
+          event: workflow_run
+      - name: it diffs from the newest's gitHead to the checkout
+        env:
+          SHA: ${{ steps.range.outputs.sha }}
+          BASE: ${{ steps.range.outputs.base }}
+          ALL: ${{ steps.range.outputs.publish_all }}
+          REASON: ${{ steps.range.outputs.reason }}
+        run: |
+          set -euo pipefail
+          echo "sha=$SHA base=$BASE publish_all=$ALL reason=$REASON"
+          [ "$SHA" = "$(git rev-parse HEAD)" ] || { echo "::error::sha is '$SHA', not the checkout"; exit 1; }
+          [ "$BASE" = "$FAKE_GITHEAD" ] || { echo "::error::base is '$BASE', expected the newest's gitHead $FAKE_GITHEAD"; exit 1; }
+          [ "$ALL" = false ] || { echo "::error::publish_all is '$ALL'"; exit 1; }
+      - name: a dispatch publishes everything
+        id: dispatch
+        uses: ./publish-range
+        env:
+          PUBLISH_RANGE_NPM: /bin/false
+        with:
+          package-dirs: .github/selftest/next-version-fixture
+          event: workflow_dispatch
+      - run: '[ "${{ steps.dispatch.outputs.publish_all }}" = true ] || { echo "::error::a dispatch did not publish all"; exit 1; }'
+
+  # wait-for-ci: every answer GitHub can give, as unit tests, then the
+  # composite through `uses:` against a stand-in API that answers green, and one
+  # that answers red. Waiting on this repo's own selftest would wait on itself.
+  wait-for-ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: wait-for-ci cases
+        run: |
+          mkdir -p reports
+          node --test --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=junit --test-reporter-destination=reports/wait-for-ci.xml \
+            wait-for-ci/wait.test.mjs
+      # Through the released v1, not ./report-tests: see next-version's job.
+      - name: Report the tests
+        if: always()
+        uses: WolffM/hadoku-actions/report-tests@v1
+        with:
+          suite: wait-for-ci
+          relay: 'true'
+          reports: node-test reports/wait-for-ci.xml
+
+      - name: start a green API and a red one
+        run: |
+          set -euo pipefail
+          FAKE_CI_CONCLUSION=success node .github/selftest/fake-ci-api.mjs > green.port &
+          FAKE_CI_CONCLUSION=failure node .github/selftest/fake-ci-api.mjs > red.port &
+          for f in green.port red.port; do
+            timeout 10 sh -c "until [ -s $f ]; do sleep 0.2; done"
+          done
+          echo "GREEN=http://127.0.0.1:$(cat green.port)" >> "$GITHUB_ENV"
+          echo "RED=http://127.0.0.1:$(cat red.port)" >> "$GITHUB_ENV"
+      - name: green
+        id: green
+        uses: ./wait-for-ci
+        env:
+          WAIT_API: ${{ env.GREEN }}
+        with:
+          workflows: |
+            ci.yml
+            test.yml
+          sha: ${{ github.sha }}
+          timeout-minutes: '1'
+      - name: red
+        id: red
+        uses: ./wait-for-ci
+        env:
+          WAIT_API: ${{ env.RED }}
+        with:
+          workflows: ci.yml
+          sha: ${{ github.sha }}
+          timeout-minutes: '1'
+      - name: green is a go, red is not, and both steps stay green
+        run: |
+          set -euo pipefail
+          [ "${{ steps.green.outputs.go }}" = true ] || { echo "::error::green: ${{ steps.green.outputs.reason }}"; exit 1; }
+          [ "${{ steps.red.outputs.go }}" = false ] || { echo "::error::red: ${{ steps.red.outputs.reason }}"; exit 1; }
+          case "${{ steps.red.outputs.reason }}" in *'ended failure'*) ;; *) echo "::error::red reason: ${{ steps.red.outputs.reason }}"; exit 1 ;; esac
+
   report-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -17,8 +17,9 @@ outputs:
   published:
     description: >-
       'true' when the registry's newest version was published by this very
-      commit (its gitHead is GITHUB_SHA): a re-run, so skip the publish and
-      run whatever followed it.
+      commit (its gitHead is the checkout's HEAD): a re-run, so skip the
+      publish and run whatever followed it. The commit is the checkout's, not
+      GITHUB_SHA, which under workflow_run is the branch head.
     value: ${{ steps.next.outputs.published }}
 
 # Reads the registry through npm, so the caller's setup-node (registry-url +

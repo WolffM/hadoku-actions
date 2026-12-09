@@ -27,9 +27,12 @@ inputs:
     required: false
     default: pnpm
   sha:
-    description: The commit being published, recognised as a stamp. Default github.sha.
+    description: >-
+      The commit being published, recognised as a stamp. Default the
+      checkout's HEAD, which is the commit being built (under workflow_run,
+      github.sha is the branch head, not the commit CI passed).
     required: false
-    default: ${{ github.sha }}
+    default: ''
   event:
     description: >-
       The event this publish answers. 'workflow_dispatch' always ships (the

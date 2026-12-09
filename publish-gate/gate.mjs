@@ -27,7 +27,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { bumpPatch, cmp, readPublished, writeVersion } from '../next-version/next-version.mjs';
+import { bumpPatch, checkoutHead, cmp, readPublished, writeVersion } from '../next-version/next-version.mjs';
 import { compareTarballs, readTarball } from './compare.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -136,7 +136,7 @@ export async function main(env = process.env, deps = {}) {
 	const io = {
 		npm: env.PUBLISH_GATE_NPM || 'npm',
 		packer: env.PUBLISH_GATE_PACKER || 'pnpm',
-		sha: env.PUBLISH_GATE_SHA || env.GITHUB_SHA,
+		sha: env.PUBLISH_GATE_SHA || checkoutHead(dirs[0]) || env.GITHUB_SHA,
 		npmjsServes: deps.npmjsServes ?? ((n, v) => npmjsServes(n, v)),
 	};
 	const out = (k, v) => env.GITHUB_OUTPUT && appendFileSync(env.GITHUB_OUTPUT, `${k}=${v}\n`);

@@ -86,6 +86,24 @@ export function readGitHead(name, version, npm = 'npm', cwd = process.cwd()) {
 	}
 }
 
+/**
+ * The commit this workspace holds, which is the one being built and published.
+ * Not GITHUB_SHA: under `workflow_run` that is the default branch's head when
+ * the run was created, not the commit CI passed and the caller checked out, so
+ * a re-run would never be recognised and a gitHead would name the wrong commit.
+ * '' when `dir` is not inside a git checkout; the caller falls back.
+ */
+export function checkoutHead(dir = '.') {
+	try {
+		return execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], {
+			encoding: 'utf8',
+			stdio: ['ignore', 'pipe', 'ignore'],
+		}).trim();
+	} catch {
+		return '';
+	}
+}
+
 /** Rewrite only the version field, leaving every other byte of package.json alone. */
 export function writeVersion(file, version) {
 	const src = readFileSync(file, 'utf8');
@@ -125,7 +143,7 @@ export function main(env = process.env) {
 	// A RE-RUN of the commit that published the newest version is not a new
 	// release: the publish already happened and only a later step failed. npm
 	// records the publishing commit as gitHead, so this is decided exactly.
-	const sha = env.GITHUB_SHA;
+	const sha = env.NEXT_VERSION_SHA || checkoutHead(dir) || env.GITHUB_SHA;
 	if (newest && sha && readGitHead(pkg.name, newest, npm, dir) === sha) {
 		writeVersion(file, newest);
 		out('version', newest);

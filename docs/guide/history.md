@@ -133,6 +133,17 @@ four packages could never be called equal. `deploy-decide` took
 hadoku-cardtable's `decide` job, the only deploy on the account that waited
 for its tests, and made it the one every repo calls.
 
+## Publishes behind CI, 2026-12-09
+
+The operator moved every package publish behind CI, as deploys had moved the
+day before. `next-version` and `publish-gate` stopped reading `GITHUB_SHA`,
+which under `workflow_run` names the branch head, and take the commit from the
+checkout. `publish-range` replaced the push range every publish workflow
+carried a copy of: the base is the commit the registry's newest version was
+published from, so one green CI run that stands for several pushes covers them
+all. `wait-for-ci` is for the publishes that keep their push trigger, and waits
+for the named checks on the same commit.
+
 ## Trivia
 
 The two actions that left this repo on 2026-11-01 — `promote` and

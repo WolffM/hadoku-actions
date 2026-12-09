@@ -22,6 +22,8 @@ one.
 | [`next-version`](../../next-version/action.yml) | Computes one patch above the newest published version. |
 | [`publish-gate`](../../publish-gate/action.yml) | Skips a publish whose tarball is equivalent to the registry's newest. |
 | [`deploy-decide`](../../deploy-decide/action.yml) | Says whether a run should deploy and which commit: the one CI passed, when something servable changed since the last deploy. [`deploy-decide/record`](../../deploy-decide/record/action.yml) records each deploy for the next run. |
+| [`publish-range`](../../publish-range/action.yml) | The commit a publish ships and the commit to diff it from: the registry newest's `gitHead`. |
+| [`wait-for-ci`](../../wait-for-ci/action.yml) | Waits until every named CI workflow has answered for a commit; go only when all passed. |
 | [`wait-for-live`](../../wait-for-live/action.yml) | Polls a URL until it reports a given version. |
 | [`prune-prereleases`](../../prune-prereleases/action.yml) | Deletes a repo's oldest prereleases past a keep count. |
 
@@ -53,10 +55,14 @@ update-wolffm/lockfile.mjs      what a pnpm-lock.yaml resolves, read without a
                               re-run check) both ask it
 deploy-decide/decide.mjs        the deploy decision, with its own test file
 deploy-decide/record/           the record the next run's decision reads
+publish-range/range.mjs         a publish's range, with its own test file
+                              (reads next-version.mjs)
+wait-for-ci/wait.mjs            the wait on CI's verdict, with its own test file
 .github/workflows/selftest.yml  the one CI workflow: a job per action
 .github/selftest/            fixtures and stand-ins the self-test drives:
                               fake-broker.py, fake-e2e-store.py, fake-npm.sh,
-                              fake-gate-npm.mjs,
+                              fake-gate-npm.mjs, fake-range-npm.sh,
+                              fake-ci-api.mjs,
                               and a *-cases.sh per action whose `run:` shell
                               is extracted and tested directly
 ```
@@ -108,7 +114,10 @@ one) and every rule that makes the gate ship, run against a stand-in npm.
 `update-wolffm` has `node --test update-wolffm/keep-floors.test.mjs` (the
 floors a bump keeps and the lockfile reader) and `deploy-decide` has
 `node --test deploy-decide/decide.test.mjs` (every way a deploy is decided,
-against a table of API answers).
+against a table of API answers). `publish-range` has
+`node --test publish-range/range.test.mjs` (every way a base is chosen or
+distrusted, against real git histories) and `wait-for-ci` has
+`node --test wait-for-ci/wait.test.mjs` (every answer GitHub can give).
 
 Most of the other coverage — the `uses:`-based jobs in
 [`.github/workflows/selftest.yml`](../../.github/workflows/selftest.yml) —
@@ -149,7 +158,10 @@ stand-in `pnpm`. Its `update-wolffm-floors` job proves the one thing
 `keep-floors.mjs` takes on trust against the real pnpm: a relock under the old
 floor keeps the new resolution. `deploy-decide`'s job runs the action against
 this repo's own runs and records a deploy, so the next run reads a real record
-back. `report-e2e`'s harness reads the stand-in store's own
+back. `publish-range`'s job runs the action on this checkout against a
+stand-in npm whose newest version was published from `HEAD~1`, and
+`wait-for-ci`'s runs it against a stand-in API that answers green and one that
+answers red. `report-e2e`'s harness reads the stand-in store's own
 `{"inserted": N}` response back rather than just trusting a `curl` exit code,
 and reads the action's own parsed-rows file out of `$RUNNER_TEMP` to confirm
 a rerun mapped to `outcome: flaky, attempts: 2`. `vault-fetch` and
