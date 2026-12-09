@@ -7,10 +7,9 @@ name: Self-test
 # HOSTED ON PURPOSE. This repo is public and has no runner registration, but
 # neither is the reason — a public repo executing pull-request code must not
 # touch a persistent self-hosted runner, exactly as tenhands' pages.yml is
-# hosted. If this repo ever gains a second workflow it crosses autoInclude's
-# minWorkflows threshold, enters fleet coverage, and then needs an
-# `allowHosted` entry in hadoku_site's repo-policy-manifest.json carrying this
-# reason. Until then it is outside the audit.
+# hosted. The repo is on the fleet roster (for its vibeCheck scan), so this
+# file is in the audit: hadoku_site's repo-policy-manifest.json carries this
+# reason as its `allowHosted` entry.
 on:
   pull_request:
   push:

@@ -59,6 +59,8 @@ publish-range/range.mjs         a publish's range, with its own test file
                               (reads next-version.mjs)
 wait-for-ci/wait.mjs            the wait on CI's verdict, with its own test file
 .github/workflows/selftest.yml  the one CI workflow: a job per action
+.github/workflows/vibecheck.yml the nightly vibeCheck scan, on the fleet's
+                              runners, started only by a dispatch
 .github/selftest/            fixtures and stand-ins the self-test drives:
                               fake-broker.py, fake-e2e-store.py, fake-npm.sh,
                               fake-gate-npm.mjs, fake-range-npm.sh,
@@ -127,7 +129,7 @@ branch and letting the workflow run; it fires on `pull_request`, on `push` to
 
 ## Tests and gates
 
-`.github/workflows/selftest.yml` is the only workflow and the only gate: one
+`.github/workflows/selftest.yml` is the only gate: one
 job per action, run on a GitHub-hosted runner (never self-hosted — a public
 repo running pull-request code must not touch a persistent, shared runner).
 Each job proves its guards by *firing* them and asserting the step actually
@@ -142,6 +144,11 @@ that path instead. The `publish-npmjs` jobs run the real two-runner handoff with
 publish is called, and which one is retried, is asserted separately by
 running `publish.sh` against a stand-in `npm`
 (`.github/selftest/publish-npmjs-publish-cases.sh`).
+
+The one other workflow, `vibecheck.yml`, is not a gate: it is the nightly
+vibeCheck scan the fleet runs on every repo, started by `repository_dispatch`
+or by hand, never by a pull request, so no pull-request code reaches the
+self-hosted runners it uses. Its findings arrive as issues.
 
 A few jobs prove more than a single pass/fail. `setup-python-venv` runs
 twice: once asserting the contract a caller depends on (the interpreter path,
