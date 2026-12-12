@@ -1776,10 +1776,17 @@ jobs:
           workflows: ci.yml
           sha: ${{ github.sha }}
           timeout-minutes: '1'
+      # A dispatch goes without waiting, red included (wait.mjs), so a
+      # dispatched self-test asserts that instead of red's no-go.
       - name: green is a go, red is not, and both steps stay green
         run: |
           set -euo pipefail
           [ "${{ steps.green.outputs.go }}" = true ] || { echo "::error::green: ${{ steps.green.outputs.reason }}"; exit 1; }
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            [ "${{ steps.red.outputs.go }}" = true ] || { echo "::error::red on a dispatch: ${{ steps.red.outputs.reason }}"; exit 1; }
+            case "${{ steps.red.outputs.reason }}" in *'manual dispatch'*) ;; *) echo "::error::red reason: ${{ steps.red.outputs.reason }}"; exit 1 ;; esac
+            exit 0
+          fi
           [ "${{ steps.red.outputs.go }}" = false ] || { echo "::error::red: ${{ steps.red.outputs.reason }}"; exit 1; }
           case "${{ steps.red.outputs.reason }}" in *'ended failure'*) ;; *) echo "::error::red reason: ${{ steps.red.outputs.reason }}"; exit 1 ;; esac
 
