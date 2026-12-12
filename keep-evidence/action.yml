@@ -1,0 +1,115 @@
+name: Keep evidence
+description: >-
+  Keeps a run's evidence (test results, traces, videos, logs) in the calling
+  repo's own namespace of the fleet data store, as one tarball under
+  ci/<date>/, and deletes that namespace's evidence older than keep-days.
+  Falls back to a short-lived Actions artifact wherever the store cannot take
+  it. Use it instead of actions/upload-artifact for anything a person or an
+  agent reads after the run; a file handed to a later job of the same run
+  stays an artifact.
+
+# Why: Actions artifacts count against the account's Actions storage (2 GB
+# included), and e2e evidence held 3-5 GB of it in 2026-12 (the billing
+# alert of 2026-12-03, hadoku_site). The store is the fleet's own, on Garage.
+#
+# The namespace is the one the repo's service key is bound to: a key owns at
+# most one (hadoku-dataplatform server/dataplatform/data/grants.py). A key
+# not bound yet is refused 403, which files its binding request in Command
+# Station; until the operator binds it, this falls back to the artifact.
+# A runner off the tailnet (a fork PR on GitHub-hosted) falls back the same
+# way. The fallback is the only way this step fails: when the artifact upload
+# itself fails, as upload-artifact would.
+
+inputs:
+  name:
+    description: The evidence's name, as an artifact's would be. A `/` becomes `-`.
+    required: true
+  path:
+    description: >-
+      Newline-separated paths, globs allowed (`**` too), hidden files
+      included. Relative paths are the workspace's; absolute ones are kept
+      under `_runner_temp/` (under RUNNER_TEMP) or `_abs/`. No `!` exclusions.
+    required: true
+  key:
+    description: This repo's service key (secrets.KEY_SERVICE_<APP>). Empty keeps an artifact.
+    required: false
+    default: ''
+  namespace:
+    description: The data store namespace that key is bound to. Empty keeps an artifact.
+    required: false
+    default: ''
+  data-url:
+    description: >-
+      The data store's address (`HADOKU_DATA_URL`, a tailnet address). Empty
+      keeps an artifact.
+    required: false
+    default: ''
+  keep-days:
+    description: >-
+      Evidence older than this many days is deleted from the namespace after
+      each keep (the store then holds the bytes for its own deferred-deletion
+      window). 0 never deletes.
+    required: false
+    default: '14'
+  fallback-retention-days:
+    description: The artifact fallback's retention.
+    required: false
+    default: '3'
+  if-no-files-found:
+    description: warn, error or ignore.
+    required: false
+    default: warn
+
+outputs:
+  kept:
+    description: "'true' when the store took it, 'false' when it went to an artifact or nothing matched."
+    value: ${{ steps.keep.outputs.kept || 'false' }}
+  location:
+    description: dataplatform://<namespace>/<path>, or the artifact's URL, or empty.
+    value: ${{ steps.keep.outputs.location || steps.fallback.outputs.artifact-url }}
+  files:
+    description: How many files were gathered.
+    value: ${{ steps.stage.outputs.files }}
+
+runs:
+  using: composite
+  steps:
+    - name: Gather the files
+      id: stage
+      shell: bash
+      env:
+        KEEP_NAME: ${{ inputs.name }}
+        KEEP_PATHS: ${{ inputs.path }}
+        KEEP_IF_NONE: ${{ inputs.if-no-files-found }}
+      run: bash "$GITHUB_ACTION_PATH/stage.sh"
+
+    - name: Keep them in the data store
+      id: keep
+      if: steps.stage.outputs.files != '0'
+      shell: bash
+      env:
+        KEEP_URL: ${{ inputs.data-url }}
+        KEEP_KEY: ${{ inputs.key }}
+        KEEP_NS: ${{ inputs.namespace }}
+        KEEP_NAME: ${{ inputs.name }}
+        KEEP_TARBALL: ${{ steps.stage.outputs.tarball }}
+        KEEP_DAYS: ${{ inputs.keep-days }}
+      run: node "$GITHUB_ACTION_PATH/keep.mjs"
+
+    - name: Keep them as an artifact instead
+      id: fallback
+      if: steps.stage.outputs.files != '0' && steps.keep.outputs.kept != 'true'
+      uses: actions/upload-artifact@v6
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ steps.stage.outputs.root }}
+        retention-days: ${{ inputs.fallback-retention-days }}
+        include-hidden-files: true
+        if-no-files-found: warn
+
+    - name: Remove the staged copy
+      if: always() && steps.stage.outputs.root != ''
+      shell: bash
+      env:
+        ROOT: ${{ steps.stage.outputs.root }}
+      run: rm -rf "$(dirname "$ROOT")"

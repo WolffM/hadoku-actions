@@ -679,6 +679,38 @@ without waiting.
 start (a `paths` filter that misses the commit) has no run to find, so the
 caller must name only workflows its own `paths` always start.
 
+## keep-evidence
+
+[`keep-evidence/action.yml`](../../keep-evidence/action.yml) keeps what a
+run leaves for someone to read later (traces, videos, logs, reports) in the
+calling repo's own namespace of the fleet data store. Each keep is one
+tarball at `ci/<UTC date>/<repo>/<run id>-<attempt>/<name>.tar.gz`. After
+it, the namespace's days older than `keep-days` (default 14) are deleted,
+one prefix DELETE per day.
+
+**Why** (2026-12-11). Actions artifacts count against the account's Actions
+storage, 2 GB a month included, and the account went past it on 2026-12-03.
+About 30 GB was held on 12-01, most of it one game's 207 MB bundles, and
+3-5 GB of e2e evidence (cardtable's forge videos and traces
+above all) stayed after those aged out. A file one job hands to the next in
+the same run is not evidence and stays an artifact, kept one day.
+
+The namespace is the one the repo's service key is bound to, because a key
+owns at most one. A key not bound yet is refused, and that first refusal is
+what files its binding request in Command Station. Until the operator binds
+it, and on any runner the store cannot be reached from (a fork PR on
+GitHub-hosted, no key, the store down), the evidence goes to an artifact
+kept `fallback-retention-days` (default 3), so it is never lost to the move.
+A record already holding the same bytes (a re-run step) counts as kept.
+
+`report-e2e` runs the same two scripts in place when given
+`evidence-namespace`, and its run record's `artifact_url` is then
+`dataplatform://<namespace>/<path>`.
+
+**Limits**: a tarball, so one video cannot be fetched alone. No `!`
+exclusions. The store keeps deleted bytes for its own deferred-deletion
+window, so the space comes back that many days after the prune.
+
 ## wait-for-live and prune-prereleases
 
 [`wait-for-live/action.yml`](../../wait-for-live/action.yml) polls a `url`

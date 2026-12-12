@@ -33,6 +33,7 @@ reference.
 | [`wait-for-ci`](wait-for-ci/action.yml) | For a job that runs on its own push but must act only on CI's verdict: waits until every named CI workflow has answered for the commit, and says go only when all passed. |
 | [`wait-for-live`](wait-for-live/action.yml) | Polls a URL until a field of its JSON answer equals the value this run published, so a deploy job goes green only once the deploy is being served. |
 | [`prune-prereleases`](prune-prereleases/action.yml) | Deletes this repo's oldest prereleases under a tag prefix, and their tags, keeping the newest N. |
+| [`keep-evidence`](keep-evidence/action.yml) | Keeps a run's evidence (traces, videos, logs) in the repo's own namespace of the fleet data store instead of an Actions artifact, deletes it after `keep-days`, and falls back to a short artifact wherever the store cannot take it. |
 
 ## Use
 
@@ -196,7 +197,10 @@ Every run also leaves its evidence, with nothing to configure:
 - **As an artifact** (`e2e-evidence-<app>-<attempt>`, `retention-days`, default
   14) on any run that is not green: each failing test's output directory
   (trace, screenshot, video, error-context), the report, and the `artifacts`
-  paths (default `e2e-logs/`).
+  paths (default `e2e-logs/`). With `evidence-namespace` (and `data-url`) it
+  goes to the fleet data store instead, through
+  [`keep-evidence`](#keep-evidence), kept `retention-days` there; the
+  artifact is then only the 3-day fallback.
 - **In the store**: each row's `error`, `error_location`, `failure_class`
   (`infra | app`, [`classify.mjs`](report-e2e/classify.mjs)) and `steps`, and
   one run record (`POST …/e2e/runs`): the claw, the tool and Node versions, the
@@ -588,6 +592,36 @@ until the deployed thing itself says it is the new build.
 - name: Keep the last ten PPE builds
   uses: WolffM/hadoku-actions/prune-prereleases@v1   # job needs contents: write
 ```
+
+## `keep-evidence`
+
+For anything a person or an agent reads after the run: test results,
+traces, videos, logs. A file handed to a later job of the same run stays an
+`actions/upload-artifact` with `retention-days: 1`.
+
+```yaml
+- name: Keep the evidence
+  if: failure()
+  uses: WolffM/hadoku-actions/keep-evidence@v1
+  with:
+    name: e2e-evidence-${{ github.run_attempt }}
+    path: |
+      e2e/test-results/**
+      ${{ runner.temp }}/e2e-report.json
+    key: ${{ secrets.KEY_SERVICE_MYAPP }}
+    namespace: myapp                       # the namespace that key is bound to
+    data-url: http://<data host>:9002      # HADOKU_DATA_URL; tailnet only
+```
+
+It lands at `ci/<UTC date>/<repo>/<run id>-<attempt>/<name>.tar.gz` in that
+namespace, printed in the job summary with the `curl` that fetches it, and
+as the `location` output (`dataplatform://<namespace>/<path>`). Each keep
+then deletes the namespace's `ci/<date>/` days older than `keep-days`
+(default 14). A missing key or URL, a runner off the tailnet, a key the
+store refuses (a first call files its binding request in Command Station)
+or the store being down keeps an artifact instead, for
+`fallback-retention-days` (default 3); `kept` says which happened.
+`report-e2e` does the same with `evidence-namespace` and `data-url`.
 
 ## Versioning
 

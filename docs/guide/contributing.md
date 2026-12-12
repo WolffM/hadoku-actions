@@ -26,6 +26,7 @@ one.
 | [`wait-for-ci`](../../wait-for-ci/action.yml) | Waits until every named CI workflow has answered for a commit; go only when all passed. |
 | [`wait-for-live`](../../wait-for-live/action.yml) | Polls a URL until it reports a given version. |
 | [`prune-prereleases`](../../prune-prereleases/action.yml) | Deletes a repo's oldest prereleases past a keep count. |
+| [`keep-evidence`](../../keep-evidence/action.yml) | Keeps a run's evidence in the repo's namespace of the fleet data store, an artifact only as the fallback. |
 
 ## Layout
 
@@ -53,6 +54,10 @@ update-wolffm/lockfile.mjs      what a pnpm-lock.yaml resolves, read without a
                               YAML dependency; assert-latest.mjs (the
                               latest-version assert) and already-on.mjs (the
                               re-run check) both ask it
+keep-evidence/stage.sh          gathers the paths into one tarball; report-e2e
+                              runs it too
+keep-evidence/keep.mjs          the PUT to the data store and the prune, with its
+                              own test file (report-e2e runs it too)
 deploy-decide/decide.mjs        the deploy decision, with its own test file
 deploy-decide/record/           the record the next run's decision reads
 publish-range/range.mjs         a publish's range, with its own test file
@@ -119,7 +124,11 @@ floors a bump keeps and the lockfile reader) and `deploy-decide` has
 against a table of API answers). `publish-range` has
 `node --test publish-range/range.test.mjs` (every way a base is chosen or
 distrusted, against real git histories) and `wait-for-ci` has
-`node --test wait-for-ci/wait.test.mjs` (every answer GitHub can give).
+`node --test wait-for-ci/wait.test.mjs` (every answer GitHub can give), and
+`keep-evidence` has `node --test keep-evidence/keep.test.mjs` (the PUT, its
+retry and refusals, and the prune, against
+`.github/selftest/fake-data-store.mjs`) and
+`bash .github/selftest/keep-evidence-stage-cases.sh` (what gets gathered).
 
 Most of the other coverage — the `uses:`-based jobs in
 [`.github/workflows/selftest.yml`](../../.github/workflows/selftest.yml) —

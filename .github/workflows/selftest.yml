@@ -249,6 +249,85 @@ jobs:
           DELETED: ${{ steps.dry.outputs.deleted }}
         run: '[ "$DELETED" = 0 ] || { echo "::error::deleted=$DELETED"; exit 1; }'
 
+  keep-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: the PUT, its retry and refusals, and the prune, against a stand-in store
+        run: node --test --test-reporter=spec keep-evidence/keep.test.mjs
+
+      - name: what gets gathered, against real trees
+        run: bash .github/selftest/keep-evidence-stage-cases.sh
+
+      # The real store is on the tailnet and this hosted runner holds no key,
+      # so the stand-in answers what the listener does (fake-data-store.mjs).
+      - name: start a stand-in data store
+        run: |
+          node .github/selftest/fake-data-store.mjs "$RUNNER_TEMP/fake-data-url" &
+          for _ in $(seq 1 40); do [ -s "$RUNNER_TEMP/fake-data-url" ] && break; sleep 0.25; done
+          echo "FAKE_DATA_URL=$(cat "$RUNNER_TEMP/fake-data-url")" >> "$GITHUB_ENV"
+
+      - name: lay out some evidence, a hidden file among it
+        run: mkdir -p ev/.state && echo a > ev/a.log && echo b > ev/.state/b.json
+
+      - name: kept in the store
+        id: kept
+        uses: ./keep-evidence
+        with:
+          name: selftest-keep-evidence
+          path: ev/**
+          key: selftest-key
+          namespace: selftest
+          data-url: ${{ env.FAKE_DATA_URL }}
+
+      - name: assert the store holds the tarball, hidden file and all
+        env:
+          KEPT: ${{ steps.kept.outputs.kept }}
+          LOCATION: ${{ steps.kept.outputs.location }}
+        run: |
+          [ "$KEPT" = true ] || { echo "::error::kept=$KEPT"; exit 1; }
+          case "$LOCATION" in dataplatform://selftest/ci/*/hadoku-actions/*-1/selftest-keep-evidence.tar.gz) ;; *)
+            echo "::error::location=$LOCATION"; exit 1 ;; esac
+          curl -sf -H 'X-User-Key: selftest-key' "$FAKE_DATA_URL/data/selftest/${LOCATION#dataplatform://selftest/}" > got.tar.gz
+          tar -tzf got.tar.gz | grep -qx './ev/.state/b.json' || { echo "::error::no hidden file in:"; tar -tzf got.tar.gz; exit 1; }
+
+      - name: a key the store refuses — an artifact instead
+        id: refused
+        uses: ./keep-evidence
+        with:
+          name: selftest-keep-evidence-fallback
+          path: ev/**
+          key: not-the-key
+          namespace: selftest
+          data-url: ${{ env.FAKE_DATA_URL }}
+          fallback-retention-days: '1'
+
+      - name: assert it fell back to an artifact
+        env:
+          KEPT: ${{ steps.refused.outputs.kept }}
+          LOCATION: ${{ steps.refused.outputs.location }}
+        run: |
+          [ "$KEPT" = false ] || { echo "::error::kept=$KEPT"; exit 1; }
+          case "$LOCATION" in https://*) ;; *) echo "::error::no artifact URL: '$LOCATION'"; exit 1 ;; esac
+
+      - name: nothing matched — warns, keeps nothing
+        id: none
+        uses: ./keep-evidence
+        with:
+          name: selftest-keep-evidence-none
+          path: no-such-dir/**
+          key: selftest-key
+          namespace: selftest
+          data-url: ${{ env.FAKE_DATA_URL }}
+
+      - name: assert nothing was kept
+        env:
+          FILES: ${{ steps.none.outputs.files }}
+          LOCATION: ${{ steps.none.outputs.location }}
+        run: '[ "$FILES" = 0 ] && [ -z "$LOCATION" ] || { echo "::error::files=$FILES location=$LOCATION"; exit 1; }'
+
   git-push:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -379,6 +458,9 @@ jobs:
           for p in 5300 5301 5302; do
             for _ in $(seq 1 20); do curl -s -o /dev/null "http://127.0.0.1:$p/" && break; sleep 0.25; done
           done
+          node .github/selftest/fake-data-store.mjs "$RUNNER_TEMP/fake-data-url" &
+          for _ in $(seq 1 40); do [ -s "$RUNNER_TEMP/fake-data-url" ] && break; sleep 0.25; done
+          echo "FAKE_DATA_URL=$(cat "$RUNNER_TEMP/fake-data-url")" >> "$GITHUB_ENV"
 
       # Both fixtures carry a skip the allow-list below does not cover, so
       # they must fail — and the "report anyway" case right after proves the
@@ -791,6 +873,34 @@ jobs:
           assert len(r['commits']) == 2 and all(c['kind'] in ('deps', 'code') for c in r['commits']), r['commits']
           print('evidence recorded:', r['classification'], r['artifact_url'], [c['subject'] for c in r['commits']])
           PY
+
+      # The same evidence with `evidence-namespace`: it goes to the data store
+      # (keep-evidence's scripts), and the run record names it there.
+      - name: playwright evidence into the data store
+        id: evidence-dp
+        continue-on-error: true
+        uses: ./report-e2e
+        with:
+          report: tmp-evidence/report.json
+          runner: playwright
+          app: selftest-evidence-dp
+          key: selftest-key
+          endpoint: http://127.0.0.1:5300/health/api/e2e/results
+          evidence-namespace: selftest
+          data-url: ${{ env.FAKE_DATA_URL }}
+      - name: assert the run record names the store, and the store holds the traces
+        run: |
+          url=$(python3 -c "
+          import json
+          posts = [json.loads(l) for l in open('/tmp/fake-e2e-store-5300.jsonl')]
+          runs = [p['body'] for p in posts if p['body'].get('app') == 'selftest-evidence-dp' and p['path'].endswith('/runs')]
+          assert len(runs) == 1, len(runs)
+          print(runs[0]['artifact_url'])
+          ")
+          case "$url" in dataplatform://selftest/ci/*/e2e-evidence-selftest-evidence-dp-1.tar.gz) ;; *)
+            echo "::error::artifact_url=$url"; exit 1 ;; esac
+          curl -sf -H 'X-User-Key: selftest-key' "$FAKE_DATA_URL/data/selftest/${url#dataplatform://selftest/}" \
+            | tar -tz | grep -q 'test-results/a-fails/trace.zip' || { echo "::error::no trace in the kept tarball"; exit 1; }
 
       # A suite that crashed before writing its report used to exit before
       # the POST and leave no row at all: "did not run", not red.

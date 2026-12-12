@@ -99,9 +99,22 @@ inputs:
     default: |
       e2e-logs/
   retention-days:
-    description: Days GitHub keeps the evidence artifact.
+    description: >-
+      Days GitHub keeps the evidence artifact, when it is one: with
+      `evidence-namespace` set it is only the fallback's.
     required: false
     default: '14'
+  evidence-namespace:
+    description: >-
+      The data store namespace `key` is bound to. Set (with `data-url`), the
+      evidence goes there through keep-evidence instead of an Actions
+      artifact, and the artifact is only the fallback (see keep-evidence).
+    required: false
+    default: ''
+  data-url:
+    description: The data store's address (`HADOKU_DATA_URL`), for `evidence-namespace`.
+    required: false
+    default: ''
   github-token:
     description: >-
       Reads this repo's commits since the last green run (contents: read is
@@ -207,16 +220,45 @@ runs:
           echo 'REPORT_E2E_PATHS_EOF'
         } >> "$GITHUB_OUTPUT"
 
-    - name: Keep the traces, screenshots and logs
-      id: upload
+    # keep-evidence's own scripts, run in place (a composite cannot `uses:` a
+    # sibling at its own ref): the data store when `evidence-namespace` is
+    # set, else, or when the store cannot take it, the artifact below.
+    - name: Gather the traces, screenshots and logs
+      id: stage
       if: steps.parse.outputs.classification != 'green'
+      continue-on-error: true
+      shell: bash
+      env:
+        KEEP_NAME: e2e-evidence-${{ inputs.app }}-${{ github.run_attempt }}
+        KEEP_PATHS: ${{ steps.paths.outputs.list }}
+        KEEP_IF_NONE: warn
+      run: bash "$GITHUB_ACTION_PATH/../keep-evidence/stage.sh"
+
+    - name: Keep them in the data store
+      id: keep
+      if: steps.stage.outputs.files != '' && steps.stage.outputs.files != '0' && inputs.evidence-namespace != ''
+      continue-on-error: true
+      shell: bash
+      env:
+        KEEP_URL: ${{ inputs.data-url }}
+        KEEP_KEY: ${{ inputs.key }}
+        KEEP_NS: ${{ inputs.evidence-namespace }}
+        KEEP_NAME: e2e-evidence-${{ inputs.app }}-${{ github.run_attempt }}
+        KEEP_TARBALL: ${{ steps.stage.outputs.tarball }}
+        KEEP_DAYS: ${{ inputs.retention-days }}
+      run: node "$GITHUB_ACTION_PATH/../keep-evidence/keep.mjs"
+
+    - name: Keep them as an artifact
+      id: upload
+      if: steps.stage.outputs.files != '' && steps.stage.outputs.files != '0' && steps.keep.outputs.kept != 'true'
       # Losing the artifact must not cost the results POST below.
       continue-on-error: true
       uses: actions/upload-artifact@v6
       with:
         name: e2e-evidence-${{ inputs.app }}-${{ github.run_attempt }}
-        path: ${{ steps.paths.outputs.list }}
-        retention-days: ${{ inputs.retention-days }}
+        path: ${{ steps.stage.outputs.root }}
+        retention-days: ${{ inputs.evidence-namespace != '' && '3' || inputs.retention-days }}
+        include-hidden-files: true
         if-no-files-found: warn
 
     - name: POST the rows to monitoring-api (always, even on a failing run)
@@ -367,7 +409,7 @@ runs:
         REF: ${{ github.ref_name }}
         HEAD_SHA: ${{ github.sha }}
         HOST: ${{ runner.name }}
-        ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        ARTIFACT_URL: ${{ steps.keep.outputs.location || steps.upload.outputs.artifact-url }}
       run: node "$GITHUB_ACTION_PATH/evidence.mjs"
 
     - name: Fail on 0 tests, an unallowed skip, a failed test, or a failed POST
