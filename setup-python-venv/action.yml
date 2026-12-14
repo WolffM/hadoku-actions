@@ -41,6 +41,16 @@ description: >-
 # WHERE PACKAGES LAND, which the fleet does not manage and which is currently a
 # shared mutable directory.
 #
+# `python-version: system` IS NOT THAT WORKAROUND EITHER. It is for a repo
+# whose deploy builds its venv from the host's own python3 (every Python entry
+# in hadoku_site's deploy-config runs `python3 -m venv .venv`): its CI then
+# tests the interpreter production runs, not the toolcache's floor. The fleet
+# runs Debian 13 everywhere, the deploy hosts included, so that is 3.13.
+# hadoku-scraper tested 3.11 for months while production ran 3.13 with other
+# numpy and pandas (hadoku-scraper#113). The toolcache stays the default, and
+# a node that cannot build a venv from python3 still fails (the fleet's
+# `python-venv` capability), below.
+#
 # RUNNER_TEMP rather than the checkout, per hadoku-dataplatform: a venv in the
 # working tree is one `git clean` or one stray commit away from being someone
 # else's problem, and it keeps `ruff check .` from walking it.
@@ -50,7 +60,10 @@ inputs:
     description: >-
       Python the fleet's toolcache must provide. Keep it equal to the repo's
       requires-python floor and to `[tool.ruff] target-version` -- a workflow
-      that disagrees with them is drift nothing reports.
+      that disagrees with them is drift nothing reports. Or `system`: no
+      setup-python, the venv is built from the runner's /usr/bin/python3, the
+      interpreter a deploy's `python3 -m venv` uses. For a repo whose tests
+      must run on what production runs rather than on its floor.
     required: false
     default: '3.11'
   cache:
@@ -101,6 +114,7 @@ runs:
     # without it is drift for the fleet to fix, and this action must keep
     # surfacing that rather than quietly routing around it.
     - uses: actions/setup-python@v6
+      if: inputs.python-version != 'system'
       with:
         python-version: ${{ inputs.python-version }}
         cache: ${{ inputs.cache }}
@@ -108,6 +122,10 @@ runs:
     - name: Build the venv
       id: venv
       shell: bash
+      env:
+        # The path, not `python3`: a setup-python the caller ran earlier in
+        # the job would have put its toolcache interpreter first on PATH.
+        BASE_PYTHON: ${{ inputs.python-version == 'system' && '/usr/bin/python3' || 'python' }}
       run: |
         set -euo pipefail
         venv="$RUNNER_TEMP/venv"
@@ -115,12 +133,12 @@ runs:
         # that cannot build one, because Debian splits the pip bootstrap into
         # python3-venv. Checking the wrong one passes and then `python -m venv`
         # fails two lines later with the real reason.
-        python -c 'import ensurepip' 2>/dev/null || {
+        "$BASE_PYTHON" -c 'import ensurepip' 2>/dev/null || {
           echo "::error::This runner cannot create a venv: ensurepip is missing."
           echo "::error::Fix the RUNNER, not the workflow."
           exit 1
         }
-        python -m venv "$venv"
+        "$BASE_PYTHON" -m venv "$venv"
         "$venv/bin/python" -m pip install --quiet --upgrade pip
         echo "python=$venv/bin/python" >> "$GITHUB_OUTPUT"
         echo "venv=$venv" >> "$GITHUB_OUTPUT"

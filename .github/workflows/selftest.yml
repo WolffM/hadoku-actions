@@ -1274,6 +1274,33 @@ jobs:
           cache: ''
           install: ''
 
+  # `python-version: system`: no setup-python, the venv's base is the runner's
+  # own /usr/bin/python3, the interpreter a deploy's `python3 -m venv` uses
+  # (hadoku-scraper#113). Its own job, so no earlier setup-python is on PATH to
+  # hide a build that took the wrong base.
+  setup-python-venv-system:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: build the venv on the system python
+        uses: ./setup-python-venv
+        with:
+          python-version: system
+          install: ''
+
+      - name: the venv is built on /usr/bin/python3
+        run: |
+          python - <<'PY'
+          import os, sys
+          if sys.prefix == sys.base_prefix:
+              raise SystemExit(f"::error::bare python is not the venv: {sys.executable}")
+          if os.path.realpath(sys.base_prefix) != "/usr":
+              raise SystemExit(f"::error::the venv's base is {sys.base_prefix}, not the system python")
+          print(f"{sys.version.split()[0]} on {sys.base_prefix}, venv {sys.prefix}")
+          PY
+
   # The guard, in its own job: it has to meet a runner with no venv already at
   # $RUNNER_TEMP/venv, which the job above leaves behind.
   setup-python-venv-guard:

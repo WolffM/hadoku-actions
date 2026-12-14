@@ -296,6 +296,12 @@ fleet repo's build on 2026-09-24 with ruff installed the whole time.
 already persists, and `setup-python`'s own cache option archives and restores
 that *entire* shared directory rather than just this project's wheels.
 
+`python-version: system` skips `setup-python` and builds the venv from the
+runner's own `/usr/bin/python3`, the interpreter every Python deploy on the
+fleet builds its `.venv` from. It is for a repo whose tests must run on what
+production runs: one fleet repo tested the toolcache's 3.11 for months while
+production ran Debian 13's 3.13 with other numpy and pandas releases.
+
 **Limits**: `assert-imports` only accepts third-party package names; the
 standard library resolves from the base interpreter by design, so naming a
 stdlib module there always fails. `install: ''` creates the venv and installs
