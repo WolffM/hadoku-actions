@@ -32,6 +32,8 @@ one.
 
 ```
 <action>/action.yml          one composite action per top-level directory
+report-job/job-cap.awk       the timeout-minutes of the job a report-job step
+                              reports, read from its workflow file
 report-e2e/parse.mjs         the report parser report-e2e's action.yml calls
 publish-npmjs/prepare.mjs    the pack/rewrite/leak-gate publish-npmjs's action.yml calls
 publish-npmjs/public-packages.json   the allow-list prepare.mjs checks against
@@ -112,7 +114,9 @@ runner — e.g. `bash .github/selftest/report-job-cases.sh` extracts
 `curl` that records what it would have sent. That lets the guards — an
 unset key warns, a colon-less `job-name` is refused, a `cancelled` outcome
 at or past `timeout-minutes` is reported as `failed` — be asserted without
-a real runner or a real key. `next-version` additionally has its own unit test,
+a real runner or a real key. The same script runs `report-job/job-cap.awk`
+against `.github/selftest/report-job-workflows/`, which holds every way the
+fleet writes a reporting job and each shape the reader must refuse. `next-version` additionally has its own unit test,
 `node --test next-version/next-version.test.mjs`, covering the version
 arithmetic directly. `publish-gate` has two:
 `node --test publish-gate/compare.test.mjs publish-gate/gate.test.mjs`, the
@@ -159,7 +163,12 @@ vibeCheck scan the fleet runs on every repo, started by `repository_dispatch`
 or by hand, never by a pull request, so no pull-request code reaches the
 self-hosted runners it uses. Its findings arrive as issues.
 
-A few jobs prove more than a single pass/fail. `setup-python-venv` runs
+A few jobs prove more than a single pass/fail. `report-job` passes its own
+action a `cancelled` outcome with no `timeout-minutes` and a start back-dated
+past the job's cap, so the action has to read `selftest.yml` itself with the
+job's token to call it a timeout. GitHub's real kill is not in the self-test:
+a job killed at its `timeout-minutes` ends the whole run `cancelled`, and the
+release gate needs the run green. `setup-python-venv` runs
 twice: once asserting the contract a caller depends on (the interpreter path,
 `PATH`, and the pinned console script all resolve from the throwaway venv),
 and once firing the isolation assert both ways — a module outside the venv

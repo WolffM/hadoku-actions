@@ -27,6 +27,18 @@ PY
 mkdir "$work/bin"
 cat > "$work/bin/curl" <<'SH'
 #!/usr/bin/env bash
+# The one GET the action makes: its own workflow file, for the cap of a
+# cancelled job. Answered from $FAKE_WORKFLOW, a 404 when there is none.
+case "$*" in
+  */contents/*)
+    printf '%s\n' "$@" > "$CURL_RECORD.get"
+    while [ $# -gt 0 ]; do
+      [ "$1" = -o ] && { cat "${FAKE_WORKFLOW:-/dev/null}" > "$2"; shift; }
+      shift
+    done
+    if [ -n "${FAKE_WORKFLOW:-}" ]; then printf '%s' "${FAKE_GET_CODE:-200}"; else printf 404; fi
+    exit 0 ;;
+esac
 printf '%s\n' "$@" > "$CURL_RECORD.args"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -45,6 +57,10 @@ chmod +x "$work/bin/curl"
 fails=0
 now=$(date -u +%s)
 
+# What the runner sets for the cap lookup, empty: a case that wants the lookup
+# to succeed overrides them (the `derived` cases below).
+unset_cap="WORKFLOW_REF= WORKFLOW_SHA= JOB_ID= READ_TOKEN= GITHUB_API=https://api.invalid GITHUB_ACTION_PATH=$root/report-job"
+
 # run <name> <expect-exit> <expect: unreported|succeeded|failed> <error-substring> -- env...
 run() {
   local name=$1 want_rc=$2 want=$3 want_err=$4; shift 5
@@ -54,6 +70,7 @@ run() {
   out=$(env -i PATH="$work/bin:$PATH" HOME="$work" CURL_RECORD="$rec" \
         JOB_NAME=selftest:timeout SERVICE_KEY=k OUTCOME=success STARTED_AT= \
         ERROR_MESSAGE= TIMEOUT_MINUTES= EXTRA_JOBS= RUN_ID=1 RUN_URL=https://example.invalid/run \
+        $unset_cap \
         "$@" bash "$work/body.sh" 2>&1)
   rc=$?
   set -e
@@ -127,6 +144,7 @@ batch() {
   out=$(env -i PATH="$work/bin:$PATH" HOME="$work" CURL_RECORD="$rec" \
         JOB_NAME=selftest:batch SERVICE_KEY=k OUTCOME=success STARTED_AT= \
         ERROR_MESSAGE= TIMEOUT_MINUTES= EXTRA_JOBS= RUN_ID=7 RUN_URL=https://example.invalid/run \
+        $unset_cap \
         "$@" bash "$work/body.sh" 2>&1)
   rc=$?
   set -e
@@ -176,6 +194,7 @@ rm -f "$work/payload.json" "$work/payload.json.all"
 env -i PATH="$work/bin:$PATH" HOME="$work" CURL_RECORD="$work/payload.json" \
   JOB_NAME=selftest:batch SERVICE_KEY=k OUTCOME=success STARTED_AT=$(( $(date -u +%s) - 3600 )) \
   ERROR_MESSAGE= TIMEOUT_MINUTES= RUN_ID=7 RUN_URL=https://example.invalid/run \
+  $unset_cap \
   EXTRA_JOBS='[{"name":"d:four","outcome":"success","duration-ms":45000}]' \
   bash "$work/body.sh" > /dev/null 2>&1
 own=$(jq -s -r '.[0].duration_ms' "$work/payload.json.all")
@@ -230,6 +249,7 @@ said() {
   out=$(env -i PATH="$work/bin:$PATH" HOME="$work" CURL_RECORD="$work/said.json" \
         JOB_NAME=selftest:said SERVICE_KEY=k OUTCOME=success STARTED_AT= \
         ERROR_MESSAGE= TIMEOUT_MINUTES= EXTRA_JOBS= RUN_ID=1 RUN_URL=https://example.invalid/run \
+        $unset_cap \
         "$@" bash "$work/body.sh" 2>&1)
   if [[ "$out" == *"$want"* ]]; then
     echo "ok   $name"
@@ -242,6 +262,100 @@ said() {
 said 'a 2xx is reported'                 'reported selftest:said=succeeded'
 said 'a Cloudflare challenge is named'   'Cloudflare challenged this runner (HTTP 403)' FAKE_CODE=403 FAKE_HEADERS='server: cloudflare\ncf-mitigated: challenge\n'
 said 'any other refusal shows its code'  'could not report selftest:said to monitoring-api (HTTP 403)' FAKE_CODE=403 FAKE_HEADERS='content-type: application/json\n'
+
+# THE CAP, WHEN THE CALLER PASSES NONE (hadoku-actions#14). job-cap.awk reads
+# it from the workflow file; first the reader alone, against a file that holds
+# every way the fleet writes a reporting job and the ones it must refuse.
+wf="$root/.github/selftest/report-job-workflows"
+cap() {
+  local job=$1 name=$2 want=$3 file=${4:-$wf/ci.yml} got
+  got=$(awk -v job="$job" -v name="$name" -f "$root/report-job/job-cap.awk" "$file" 2>&1 | tr '\t' ' ') || true
+  if [[ "$got" == $want ]]; then
+    echo "ok   cap of $job: $got"
+  else
+    echo "FAIL cap of $job ($name): got '$got', wanted '$want'"
+    fails=$((fails + 1))
+  fi
+}
+cap build         fixture:build       '10 build'
+cap npmjs-report  fixture:npmjs       '25 npmjs'
+cap uncapped      fixture:uncapped    '360 uncapped'
+cap step-outcome  fixture:step        '45 step-outcome'
+cap two-reports   fixture:two-build   '10 build'
+cap two-reports   fixture:two-npmjs   '25 npmjs'
+# Refused, each for its own reason: a wrong cap pages for a superseded run.
+cap two-reports   fixture:neither     '*reporting different jobs*'
+cap expression    fixture:expression  '*not a plain number of minutes*'
+cap folded        fixture:folded      '*more than one needed job*'
+cap stray         fixture:stray       '*no job `elsewhere`*'
+cap npmjs         fixture:npmjs       '*no report-job step*'
+cap lookalike     fixture:lookalike   '*no report-job step*'
+cap nosuch        fixture:nosuch      '*no job `nosuch`*'
+cap build         fixture:build       '*no block-style `jobs:`*' "$wf/flow.yml"
+sed 's/$/\r/' "$wf/ci.yml" > "$work/crlf.yml"
+cap npmjs-report  fixture:npmjs       '25 npmjs' "$work/crlf.yml"
+
+# Then through the action: a cancel with no timeout-minutes input.
+# derived <name> <expect status> <output substring> <GET expected: get|no-get> -- env...
+derived() {
+  local name=$1 want=$2 want_out=$3 want_get=$4; shift 5
+  local rec="$work/derived.json" out got=unreported did=no-get
+  rm -f "$rec" "$rec.all" "$rec.get"
+  out=$(env -i PATH="$work/bin:$PATH" HOME="$work" CURL_RECORD="$rec" \
+        JOB_NAME=fixture:build SERVICE_KEY=k OUTCOME=cancelled STARTED_AT= \
+        ERROR_MESSAGE= TIMEOUT_MINUTES= EXTRA_JOBS= RUN_ID=1 RUN_URL=https://example.invalid/run \
+        WORKFLOW_REF=octo/repo/.github/workflows/ci.yml@refs/heads/main WORKFLOW_SHA=abc123 JOB_ID=build \
+        READ_TOKEN=tok GITHUB_API=https://api.invalid GITHUB_ACTION_PATH="$root/report-job" \
+        FAKE_WORKFLOW="$wf/ci.yml" "$@" bash "$work/body.sh" 2>&1) || out="$out (exit $?)"
+  [ -f "$rec" ] && got="$(jq -r .status "$rec"): $(jq -r '.error // ""' "$rec")"
+  [ -f "$rec.get" ] && did=get
+  if [[ "$got" != $want ]] || [[ "$out" != *"$want_out"* ]] || [ "$did" != "$want_get" ]; then
+    echo "FAIL $name: row='$got' fetch=$did (wanted row~'$want', output~'$want_out', $want_get)"
+    echo "$out" | sed 's/^/    /'
+    fails=$((fails + 1))
+  else
+    echo "ok   $name"
+  fi
+}
+derived 'no input: a cancel at the job'"'"'s own cap is a timeout' 'failed: timed out after 10 min*' \
+  "job 'build' is capped at 10 min" get -- STARTED_AT=$((now - 610))
+derived 'no input: a cancel before it is a supersede'    unreported "job 'build' is capped at 10 min" get -- STARTED_AT=$((now - 120))
+derived 'no input: a reporter is held to the needed job' 'failed: timed out after 25 min*' \
+  "job 'npmjs' is capped at 25 min" get -- JOB_ID=npmjs-report JOB_NAME=fixture:npmjs STARTED_AT=$((now - 1510))
+derived 'no input: 10 min in is not that job'"'"'s timeout' unreported "job 'npmjs' is capped at 25 min" get -- \
+  JOB_ID=npmjs-report JOB_NAME=fixture:npmjs STARTED_AT=$((now - 610))
+# The job as a reusable workflow's caller names it would miss the file's job.
+derived 'no input: a job the file does not define'       unreported 'no job `wrong`' get -- JOB_ID=wrong STARTED_AT=$((now - 7200))
+derived 'no input: an expression cap stays unreported'   unreported 'not a plain number of minutes' get -- \
+  JOB_ID=expression STARTED_AT=$((now - 7200))
+derived 'no input: a token that cannot read the file'    unreported 'HTTP 404' get -- FAKE_WORKFLOW= STARTED_AT=$((now - 7200))
+derived 'no input: a refused read'                       unreported 'HTTP 403' get -- FAKE_GET_CODE=403 STARTED_AT=$((now - 7200))
+# Nothing to date the cancel by, so nothing is asked for.
+derived 'no input, no started-at: no request'            unreported 'no started-at' no-get --
+derived 'no input, a started-at that is not a number'    unreported 'is not epoch seconds' no-get -- STARTED_AT=yesterday
+derived 'no workflow ref from the runner: no request'    unreported 'did not say which workflow file' no-get -- \
+  WORKFLOW_REF= STARTED_AT=$((now - 7200))
+# The input still wins, unread file and all: 60 passed, 10 in the file.
+derived 'the input beats the file'                       unreported 'outcome=cancelled — not reported' no-get -- \
+  TIMEOUT_MINUTES=60 STARTED_AT=$((now - 700))
+# Only a cancel asks. A green or a red run makes no request it did not make before.
+derived 'success asks for no workflow file'              'succeeded: ' 'reported fixture:build=succeeded' no-get -- \
+  OUTCOME=success STARTED_AT=$((now - 700))
+derived 'failure asks for no workflow file'              'failed: fixture:build failed*' 'reported fixture:build=failed' no-get -- \
+  OUTCOME=failure STARTED_AT=$((now - 700))
+
+# The request itself: the commit the run is on, the job's token, and bounded
+# like the POST, since it runs inside a job that is already being cancelled.
+derived 'no input, read for the request'                 unreported "capped at 10 min" get -- STARTED_AT=$((now - 120))
+for want in 'https://api.invalid/repos/octo/repo/contents/.github/workflows/ci.yml?ref=abc123' \
+            'Authorization: Bearer tok' --connect-timeout --max-time; do
+  if grep -qxF -- "$want" "$work/derived.json.get"; then
+    echo "ok   the workflow read carries $want"
+  else
+    echo "FAIL the workflow read carries no $want"
+    fails=$((fails + 1))
+  fi
+done
 
 if [ "$fails" -gt 0 ]; then
   echo "::error::$fails report-job case(s) failed"

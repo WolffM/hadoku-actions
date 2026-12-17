@@ -47,12 +47,28 @@ warns, and the POST itself is bounded (`--max-time 30`) so a hung store
 cannot hold a caller's job hostage. It did exactly that for 38 minutes
 before the bound was added (`065ad77`, issue #4). A `cancelled` outcome is
 treated as normal (concurrency superseding a run) and is not reported,
-unless `timeout-minutes` is also passed. In that case a cancel landing at
-or after that limit is reported as `failed`, because GitHub reports a
-`timeout-minutes` kill as `cancelled` too, and that *is* a real failure
+unless it landed at the job's `timeout-minutes`: GitHub reports a timeout
+kill as `cancelled` too, and that *is* a real failure, reported as `failed`
 (issue #2). `if: always()` at the
 call site is required: without it, a recovery after a red run is never
 reported and the alert state stays stuck broken.
+
+The limit is the job's own, and the action finds it. It began as an input the
+caller had to repeat, and two months later 59 of the fleet's 239 call sites
+still passed none, so each of them dropped every timeout (issue #14). Now a
+cancel with no `timeout-minutes` input makes the action read the workflow
+file that defines the job: `job.workflow_ref`, at the commit the run is on,
+with the job's own token. It takes the `timeout-minutes` of the job it
+reports, which is its own, or the needed job's when its `outcome` is
+`needs.<job>.result`. [`job-cap.awk`](../../report-job/job-cap.awk) does the
+reading by indentation, since the action runs before any setup step and can
+assume no YAML parser. It refuses flow style, a limit written as an
+expression, and a job with no report-job step. The cancel then stays
+unreported with the reason in the log, because a wrong limit would turn a
+superseded run into a failure that pages. Only a cancel asks: a green or red
+run makes no request, and a caller that passes the input is not looked up.
+What the action concluded is on its `status` and `timed-out` outputs, which
+is how the self-test reads a verdict from a runner that posts nothing.
 
 A job that does several *named* units of work in one go reports them all in
 one call, through `extra-jobs`: a JSON array of
@@ -75,7 +91,10 @@ a unit the job never reached and stays unreported, as does every entry when
 the job itself was superseded or has no key.
 
 **Limits**: `report-job` is one row per CI job — or per `extra-jobs` entry —
-never per test; see `report-e2e` for that. It only ever warns on a reporting
+never per test; see `report-e2e` for that. A timeout is told from a supersede
+only with a `started-at`, and only when the job's token can read the repo's
+`contents`; a limit written as an expression has to be passed as
+`timeout-minutes`. It only ever warns on a reporting
 failure; it deliberately never fails a caller's build over the execution log
 being unavailable.
 

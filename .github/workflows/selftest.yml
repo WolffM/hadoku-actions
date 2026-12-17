@@ -122,6 +122,58 @@ jobs:
           fi
           echo "malformed extra-jobs entry refused, as it must be"
 
+      # NO timeout-minutes PASSED (hadoku-actions#14). Everything the extracted
+      # cases below stand in for is real here: the action has to read THIS file
+      # with this job's token, at the commit the run is on, and find this job's
+      # cap of 5 in it. The start is back-dated ten minutes, so the cancel
+      # reads as landing past that cap. Hosted, so nothing is posted: the
+      # verdict is the step's output.
+      #
+      # What this cannot hold is GitHub's own kill: a job killed at its
+      # timeout-minutes ends the whole run `cancelled`, continue-on-error or
+      # not, and the release gate needs this run green. That was run from a
+      # branch instead: a 1-minute job outlived its cap, was passed no limit,
+      # and reported status=failed, timed-out=true (runs 50143605787 and
+      # 50144422785).
+      - name: back-date a start past this job's cap, and one inside it
+        run: |
+          now=$(date -u +%s)
+          echo "TEN_MIN_AGO=$((now - 600))" >> "$GITHUB_ENV"
+          echo "JUST_NOW=$now" >> "$GITHUB_ENV"
+
+      - name: a cancel past the job's own cap, with no timeout-minutes passed
+        id: derived
+        uses: ./report-job
+        with:
+          job-name: selftest:derived-cap
+          service-key: not-a-real-key
+          outcome: cancelled
+          started-at: ${{ env.TEN_MIN_AGO }}
+
+      - name: a cancel inside it, with no timeout-minutes passed
+        id: superseded
+        uses: ./report-job
+        with:
+          job-name: selftest:derived-cap-early
+          service-key: not-a-real-key
+          outcome: cancelled
+          started-at: ${{ env.JUST_NOW }}
+
+      - name: assert the cap was read from this file
+        env:
+          LATE: ${{ steps.derived.outputs.status }}/${{ steps.derived.outputs.timed-out }}
+          EARLY: ${{ steps.superseded.outputs.status }}/${{ steps.superseded.outputs.timed-out }}
+        run: |
+          if [ "$LATE" != failed/true ]; then
+            echo "::error::a cancel ten minutes into this 5-minute job was not read as a timeout (status/timed-out '$LATE'): the action did not find the job's cap in its workflow file"
+            exit 1
+          fi
+          if [ "$EARLY" != / ]; then
+            echo "::error::a cancel at the start of this 5-minute job was reported (status/timed-out '$EARLY'): a superseded run would page"
+            exit 1
+          fi
+          echo "past the cap: a timeout. inside it: a supersede, unreported."
+
       # The cases above stop before the POST. This one runs the action's shell
       # EXTRACTED from action.yml against a stand-in curl, so what a timed-out
       # job sends — status=failed, "timed out after N min" — is asserted, a

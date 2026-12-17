@@ -52,22 +52,30 @@ reference.
     started-at: ${{ env.JOB_STARTED_AT }}
 ```
 
-Pass `timeout-minutes` with the same value as the job's own limit, so a
-cancel at the timeout is reported as a failure rather than silence:
+A job killed at its `timeout-minutes` is reported as a failure with nothing
+more to pass. GitHub calls that kill `cancelled`, the same as a run superseded
+by a newer push, so on a cancel the action reads the job's limit from the
+workflow file that defines it and reports the cancel only when it landed at
+that limit. It needs `started-at` to date the cancel, and a job token that can
+read the repo's `contents`. A step whose `outcome` is `needs.<job>.result` is
+held to that job's limit, not its own.
+
+Pass `timeout-minutes` yourself only when the job's limit is an expression,
+which the file cannot answer for:
 
 ```yaml
 jobs:
-  e2e:
-    timeout-minutes: 60
+  ingest:
+    timeout-minutes: ${{ inputs.canary != '' && 20 || 490 }}
     steps:
       # ...
       - if: always()
         uses: WolffM/hadoku-actions/report-job@v1
         with:
-          job-name: myrepo:e2e
+          job-name: myrepo:ingest
           service-key: ${{ secrets.KEY_SERVICE_MYREPO }}
           started-at: ${{ env.JOB_STARTED_AT }}
-          timeout-minutes: 60
+          timeout-minutes: ${{ inputs.canary != '' && 20 || 490 }}
 ```
 
 A job that does several named units of work in one go posts a row for each,

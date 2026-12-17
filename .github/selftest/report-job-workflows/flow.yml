@@ -1,0 +1,4 @@
+# Flow style: valid YAML the lookup does not read, so it must refuse it.
+name: Flow
+on: push
+jobs: { build: { runs-on: ubuntu-latest, timeout-minutes: 10, steps: [ { uses: WolffM/hadoku-actions/report-job@v1 } ] } }

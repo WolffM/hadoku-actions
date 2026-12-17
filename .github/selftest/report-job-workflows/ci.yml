@@ -1,0 +1,138 @@
+# Stand-in workflow for report-job's cap lookup (job-cap.awk): every way the
+# fleet writes a reporting job, and the ones the lookup must refuse.
+name: CI
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  # A reporter of its own job: the cap is this job's.
+  build:
+    name: build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Mark the start
+        run: |
+          echo "JOB_STARTED_AT=$(date -u +%s)" >> "$GITHUB_ENV"
+          echo "timeout-minutes: 99 is text in a script, not a key"
+      - name: Report
+        if: always()
+        uses: WolffM/hadoku-actions/report-job@v1
+        with:
+          job-name: fixture:build
+          service-key: ${{ secrets.KEY }}
+          started-at: ${{ env.JOB_STARTED_AT }}
+
+  # No report-job step: nothing here may answer for another job's reporter.
+  npmjs:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: '25'   # quoted, with a comment after it
+    outputs:
+      started-at: ${{ steps.start.outputs.at }}
+    steps:
+      - id: start
+        run: echo "at=$(date -u +%s)" >> "$GITHUB_OUTPUT"
+
+  # A reporter of the job it needs: the cap is npmjs's 25, not its own 5.
+  npmjs-report:
+    needs: npmjs
+    if: always()
+    runs-on: self-hosted
+    timeout-minutes: 5
+    steps:
+    - name: Report, with the list at the indent of `steps:` and `with:` first
+      with:
+        job-name: fixture:npmjs
+        outcome: ${{ needs.npmjs.result }}
+        service-key: ${{ secrets.KEY }}
+      if: always()
+      uses: WolffM/hadoku-actions/report-job@v1
+
+  # No timeout-minutes: GitHub's own 360.
+  uncapped:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ./report-job
+        if: always()
+        with:
+          job-name: fixture:uncapped
+          service-key: k
+
+  # A cap GitHub works out at run time cannot be read from the file.
+  expression:
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.canary != '' && 15 || 90 }}
+    steps:
+      - uses: WolffM/hadoku-actions/report-job@v1
+        with:
+          job-name: fixture:expression
+          service-key: k
+
+  # Two reporters in one job, each reporting a different needed job: the
+  # step's own job-name says which, and a folded outcome is still read.
+  two-reports:
+    needs: [build, npmjs]
+    if: always()
+    runs-on: self-hosted
+    timeout-minutes: 3
+    steps:
+      - uses: WolffM/hadoku-actions/report-job@v1
+        with:
+          job-name: fixture:two-build
+          outcome: ${{ needs.build.result }}
+          service-key: k
+      - uses: WolffM/hadoku-actions/report-job@v1
+        with:
+          job-name: fixture:two-npmjs
+          outcome: >-
+            ${{ needs.npmjs.result }}
+          service-key: k
+
+  # One outcome folded from two jobs has no single cap.
+  folded:
+    needs: [build, npmjs]
+    if: always()
+    runs-on: self-hosted
+    steps:
+      - uses: WolffM/hadoku-actions/report-job@v1
+        with:
+          job-name: fixture:folded
+          outcome: ${{ (needs.build.result == 'failure' || needs.npmjs.result == 'failure') && 'failure' || 'success' }}
+          service-key: k
+
+  # A reporter of a job this file does not define.
+  stray:
+    runs-on: self-hosted
+    steps:
+      - uses: WolffM/hadoku-actions/report-job@v1
+        with:
+          job-name: fixture:stray
+          outcome: ${{ needs.elsewhere.result }}
+          service-key: k
+
+  # A step outcome is still this job's, so the cap is this job's.
+  step-outcome:
+    runs-on: self-hosted
+    timeout-minutes: 45
+    steps:
+      - id: work
+        run: 'true'
+      - uses: WolffM/hadoku-actions/report-job@v1
+        with:
+          job-name: fixture:step
+          outcome: ${{ steps.work.outcome }}
+          service-key: k
+
+  # Another action whose name merely ends the same is not a reporter.
+  lookalike:
+    runs-on: self-hosted
+    timeout-minutes: 7
+    steps:
+      - uses: someone/not-report-job@v1
+      - uses: WolffM/hadoku-actions/report-job/sub@v1

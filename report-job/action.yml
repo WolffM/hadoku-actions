@@ -78,10 +78,12 @@ inputs:
     default: ''
   timeout-minutes:
     description: >-
-      The calling job's own `timeout-minutes`. GitHub reports a timeout kill as
-      `cancelled`, the same outcome as concurrency superseding a run; with this
-      set, a cancel that arrives at or past the limit is reported as a failure.
-      Needs `started-at`. Omitted means every cancel stays unreported.
+      The `timeout-minutes` of the job being reported. GitHub reports a timeout
+      kill as `cancelled`, the same outcome as concurrency superseding a run; a
+      cancel that arrives at or past this limit is reported as a failure.
+      Needs `started-at`. Omitted, the action reads the limit from the job's
+      own workflow file when a cancel arrives; pass it only when that limit is
+      an expression, or the job's token cannot read the repo's contents.
     required: false
     default: ''
   extra-jobs:
@@ -94,10 +96,23 @@ inputs:
     required: false
     default: ''
 
+outputs:
+  status:
+    description: >-
+      What this job's own outcome was read as: `succeeded` or `failed`, and
+      empty when it was left unreported (a supersede, a skip). Decided before
+      the POST, so it says what the action concluded, not whether the store
+      took it.
+    value: ${{ steps.report.outputs.status }}
+  timed-out:
+    description: '`true` when a `cancelled` outcome was read as a timeout, empty otherwise.'
+    value: ${{ steps.report.outputs.timed-out }}
+
 runs:
   using: composite
   steps:
-    - shell: bash
+    - id: report
+      shell: bash
       env:
         JOB_NAME: ${{ inputs.job-name }}
         SERVICE_KEY: ${{ inputs.service-key }}
@@ -106,6 +121,15 @@ runs:
         ERROR_MESSAGE: ${{ inputs.error-message }}
         TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
         EXTRA_JOBS: ${{ inputs.extra-jobs }}
+        # Read only to find the cap of a cancelled job whose caller passed none.
+        # `job.workflow_*` names the file that DEFINES the job, which inside a
+        # reusable workflow is not the caller's `github.workflow_ref`; a runner
+        # too old to set it falls back to that.
+        WORKFLOW_REF: ${{ job.workflow_ref || github.workflow_ref }}
+        WORKFLOW_SHA: ${{ job.workflow_sha || github.workflow_sha }}
+        JOB_ID: ${{ github.job }}
+        READ_TOKEN: ${{ github.token }}
+        GITHUB_API: ${{ github.api_url }}
         RUN_ID: ${{ github.run_id }}
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       run: |
@@ -136,13 +160,60 @@ runs:
         # there, the kill landed 3,610s after started-at against a 3,600s
         # limit. A supersede inside the last minute reads as a timeout; that
         # job was about to be one anyway.
+        #
+        # THE LIMIT IS THE JOB'S OWN, read from its workflow file when the
+        # caller passed none. It began as an input only, and an input nobody
+        # is made to pass is not passed: on 2026-12-17, 59 of the 183 sites
+        # outside hadoku_site still dropped every timeout (hadoku-actions#14).
+        # Asked for on a cancel only, so a green or red run makes no request,
+        # and a site that passes the input is read exactly as before. Anything
+        # that stops the read (no started-at, a token that cannot read
+        # contents, a limit written as an expression) leaves the cancel
+        # unreported, as it was, and says which.
+        cap_of_job() {
+          local repo path file code
+          if [ -z "$STARTED_AT" ]; then
+            echo "no started-at, so a timeout cannot be told from a cancel" >&2; return 1
+          fi
+          case "$STARTED_AT" in
+            *[!0-9]*) echo "started-at '$STARTED_AT' is not epoch seconds" >&2; return 1 ;;
+          esac
+          # owner/repo/.github/workflows/file.yml@refs/heads/main
+          repo=$(printf '%s' "$WORKFLOW_REF" | cut -d/ -f1-2)
+          path=${WORKFLOW_REF#"$repo"/}
+          path=${path%%@*}
+          if [ -z "$JOB_ID" ] || [ -z "$WORKFLOW_SHA" ] || [ -z "$path" ] || [ "$path" = "$WORKFLOW_REF" ]; then
+            echo "the runner did not say which workflow file defines this job" >&2; return 1
+          fi
+          file="${RUNNER_TEMP:-$(mktemp -d)}/report-job-$$-workflow.yml"
+          code=$(curl -sS --connect-timeout 5 --max-time 15 --retry 2 -o "$file" -w '%{http_code}' \
+            -H "Authorization: Bearer $READ_TOKEN" -H 'Accept: application/vnd.github.raw' \
+            "$GITHUB_API/repos/$repo/contents/$path?ref=$WORKFLOW_SHA" 2>/dev/null) || true
+          case "$code" in
+            2??) ;;
+            *) echo "could not read $repo/$path at $WORKFLOW_SHA (HTTP ${code:-none}; the job's token needs contents: read)" >&2; return 1 ;;
+          esac
+          awk -v job="$JOB_ID" -v name="$JOB_NAME" -f "$GITHUB_ACTION_PATH/job-cap.awk" "$file"
+        }
+
         timed_out=
         case "$OUTCOME" in
           success) status=succeeded ;;
           failure) status=failed ;;
           cancelled)
             grace=60
-            if [ -n "$TIMEOUT_MINUTES" ] && [ $(( $(date -u +%s) - STARTED_AT )) -ge $(( TIMEOUT_MINUTES * 60 - grace )) ]; then
+            cap=$TIMEOUT_MINUTES
+            if [ -z "$cap" ]; then
+              # stdout is the answer and stderr the reason there is none, so
+              # one capture holds whichever it was.
+              if found=$(cap_of_job 2>&1); then
+                cap=${found%%$'\t'*}
+                echo "timeout-minutes not passed: job '${found#*$'\t'}' is capped at $cap min in its workflow file"
+              else
+                echo "no limit to tell a timeout from a supersede by: $found"
+              fi
+            fi
+            if [ -n "$cap" ] && [ $(( $(date -u +%s) - STARTED_AT )) -ge $(( cap * 60 - grace )) ]; then
               status=failed
               timed_out=1
             else
@@ -151,6 +222,11 @@ runs:
             ;;
           *) echo "outcome=$OUTCOME — not reported"; exit 0 ;;
         esac
+
+        {
+          echo "status=$status"
+          echo "timed-out=${timed_out:+true}"
+        } >> "${GITHUB_OUTPUT:-/dev/null}"
 
         if [ -z "$SERVICE_KEY" ]; then
           echo "::warning::service key unset — $JOB_NAME outcome not reported"
@@ -173,7 +249,7 @@ runs:
         fi
 
         if [ -n "$timed_out" ]; then
-          err="timed out after $TIMEOUT_MINUTES min — $RUN_URL"
+          err="timed out after $cap min — $RUN_URL"
         else
           err="${ERROR_MESSAGE:-$JOB_NAME failed — $RUN_URL}"
         fi
