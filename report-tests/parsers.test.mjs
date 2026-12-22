@@ -30,6 +30,22 @@ test('node:test JUnit from Node 22: no file, the describe chain kept, nothing gr
 	assert.match(r.warnings[0], new RegExp(`^${r.rows.length} node:test case\\(s\\) carry no file`));
 });
 
+test('node:test JUnit: a quote in a name reads the same from Node 24.20.0 and 24.22.2', () => {
+	// Real output of one file from both builds: 24.20.0 (and 22.23.2) escapes a
+	// `"` in a test or describe name twice, so a test's name followed the claw
+	// that ran it (hadoku_site#926).
+	const names = (v) =>
+		parseReport('node-test', read(`fixtures/node-test-quotes-${v}.xml`), { workspace: WS })
+			.rows.map((x) => `${x.spec}|${x.test_name}`)
+			.sort();
+	const want = [
+		'test/d.test.mjs|a & b < c',
+		'test/d.test.mjs|reads "New York City" > as one place, not "New" and "York"',
+	];
+	assert.deepEqual(names('24.20.0'), want);
+	assert.deepEqual(names('24.22.2'), want);
+});
+
 test('node:test JUnit: describe nesting, escapes, skips and todos, the hook cause', () => {
 	const r = parseReport('node-test', read('fixtures/node-test-report.xml'), { workspace: WS });
 	assert.equal(r.reportStatus, 'ok');

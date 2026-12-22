@@ -344,7 +344,7 @@ function parseJunit(xml, ctx) {
 		if (m[0].startsWith('<testsuite')) {
 			const attrs = parseXmlAttrs(m[1]);
 			if (stack.length === 0 && attrs.time) topSuiteSeconds.push(Number(attrs.time) || 0);
-			if (!m[2]) stack.push(decodeXmlEntities(attrs.name ?? ''));
+			if (!m[2]) stack.push(nodeTestName(attrs.name ?? '', ctx));
 			continue;
 		}
 		if (m[0] === '</testsuite>') {
@@ -356,7 +356,7 @@ function parseJunit(xml, ctx) {
 			continue;
 		}
 		const attrs = parseXmlAttrs(m[3]);
-		const name = decodeXmlEntities(attrs.name ?? 'unknown');
+		const name = nodeTestName(attrs.name ?? 'unknown', ctx);
 		const classname = decodeXmlEntities(attrs.classname ?? 'unknown');
 		const file = attrs.file ? decodeXmlEntities(attrs.file) : null;
 		const nodeTest = ctx.runner === 'node-test';
@@ -423,6 +423,19 @@ function parseXmlAttrs(attrString) {
 		attrs[m[1] ?? m[3]] = m[2] ?? m[4];
 	}
 	return attrs;
+}
+
+// node:test's junit reporter on Node 22.23.2 and 24.20.0 escapes a `"` in a
+// test or describe name twice (`&amp;quot;`); 24.22.2 writes `&quot;`. The
+// claws' tool caches hold both, so the same test was read under two names by
+// the node that ran it: hadoku_site#926 measured 59 of hadoku-jobplatform's
+// worker tests and 232 of hadoku-fleet-manager's unit tests changing name from
+// run to run, which the burn-in store read as tests vanishing and new ones
+// arriving. A name that really holds the text `&quot;` reads as `"`; no
+// node:test name in the store did.
+function nodeTestName(raw, ctx) {
+	const name = ctx.runner === 'node-test' ? raw.replace(/&amp;quot;/g, '&quot;') : raw;
+	return decodeXmlEntities(name);
 }
 
 // Every entity except `&amp;` first, `&amp;` last, so a decoded `&amp;lt;`
