@@ -35,7 +35,7 @@ test('node:test JUnit: a quote in a name reads the same from Node 24.20.0 and 24
 	// `"` in a test or describe name twice, so a test's name followed the claw
 	// that ran it (hadoku_site#926).
 	const names = (v) =>
-		parseReport('node-test', read(`fixtures/node-test-quotes-${v}.xml`), { workspace: WS })
+		parseReport('node-test', read(`fixtures/node-test-quotes/${v}.xml`), { workspace: WS })
 			.rows.map((x) => `${x.spec}|${x.test_name}`)
 			.sort();
 	const want = [
