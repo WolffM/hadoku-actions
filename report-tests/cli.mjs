@@ -11,6 +11,10 @@
  *   KIND     unit | e2e
  *   OUT      where the document is written
  *   GITHUB_* the run's identity, as Actions sets it
+ *   HOST_PACE_CLASS  the node's speed tier, which the fleet's mint writes into
+ *            the runner's .env from the speed model placement uses
+ *            (hadoku-fleet-manager host-pace.ts). The test store counts a pass
+ *            in burn-in as a slow-node pass when this is `slow`.
  *
  * Advisory: every problem is a `::warning::`, and the exit is 0. The test
  * step's own exit code already fails a red job; this step must not add a red
@@ -117,6 +121,7 @@ const doc = {
 	run_attempt: env.GITHUB_RUN_ATTEMPT ? Number(env.GITHUB_RUN_ATTEMPT) : null,
 	job: env.GITHUB_JOB ?? null,
 	host: env.RUNNER_NAME ?? null,
+	pace_class: /^(normal|slow|unknown)$/.test(env.HOST_PACE_CLASS ?? '') ? env.HOST_PACE_CLASS : null,
 	reports,
 	tests,
 	warnings,

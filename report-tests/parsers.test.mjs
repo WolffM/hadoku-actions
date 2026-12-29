@@ -129,10 +129,12 @@ test('cli: several reports in one job become one document, and nothing fails', (
 			SUITE: 'unit',
 			KIND: 'unit',
 			OUT: out,
+			HOST_PACE_CLASS: 'slow',
 		},
 	});
 	const doc = JSON.parse(readFileSync(out, 'utf8'));
 	assert.equal(doc.schema, 1);
+	assert.equal(doc.pace_class, 'slow');
 	assert.equal(doc.suite, 'unit');
 	assert.deepEqual(
 		doc.reports.map((r) => [r.runner, r.report_status, r.tests]),
@@ -147,4 +149,22 @@ test('cli: several reports in one job become one document, and nothing fails', (
 	assert.ok(doc.warnings.some((w) => /cypress x\.json/.test(w)));
 	assert.ok(doc.warnings.some((w) => /never-written\.json: report missing/.test(w)));
 	assert.match(stdout, /14 tests: 4 passed, 6 failed, 0 flaky, 4 skipped/);
+});
+
+test('cli: a pace class that is not a speed tier is sent as null', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'report-tests-'));
+	const out = join(dir, 'doc.json');
+	for (const [given, sent] of [[undefined, null], ['fast; rm -rf', null], ['normal', 'normal']]) {
+		execFileSync('node', [join(here, 'cli.mjs')], {
+			encoding: 'utf8',
+			env: {
+				PATH: process.env.PATH,
+				GITHUB_WORKSPACE: WS,
+				REPORTS: `jest ${join(here, 'fixtures/jest-report.json')}`,
+				OUT: out,
+				...(given === undefined ? {} : { HOST_PACE_CLASS: given }),
+			},
+		});
+		assert.equal(JSON.parse(readFileSync(out, 'utf8')).pace_class, sent, String(given));
+	}
 });
